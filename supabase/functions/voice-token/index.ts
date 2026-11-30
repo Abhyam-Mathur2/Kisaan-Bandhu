@@ -1,8 +1,7 @@
 import { handleCors, json, error } from "../_shared/cors.ts";
 
 const ELEVENLABS_API_KEY = Deno.env.get("ELEVENLABS_API_KEY")!;
-const ELEVENLABS_AGENT_ID =
-  Deno.env.get("ELEVENLABS_AGENT_ID") ?? "agent_8401kmrag3adf5qv4gc619bwe4qq";
+const ELEVENLABS_AGENT_ID = Deno.env.get("ELEVENLABS_AGENT_ID");
 
 Deno.serve(async (req: Request) => {
   const corsRes = handleCors(req);
@@ -12,8 +11,8 @@ Deno.serve(async (req: Request) => {
     return error("Method not allowed", 405);
   }
 
-  if (!ELEVENLABS_API_KEY) {
-    return error("ElevenLabs API key not configured", 500);
+  if (!ELEVENLABS_API_KEY || !ELEVENLABS_AGENT_ID) {
+    return error("ElevenLabs API key or agent ID not configured", 500);
   }
 
   try {

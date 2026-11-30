@@ -1,7 +1,7 @@
 # Deploy ElevenLabs Conversational AI Agent
 
 Agent name: Bandhu
-Agent ID: agent_8401kmrag3adf5qv4gc619bwe4qq
+Configure the agent ID through `VITE_ELEVENLABS_AGENT_ID` in browser builds and `ELEVENLABS_AGENT_ID` on servers.
 
 ## Integration Methods
 
@@ -23,7 +23,7 @@ function Agent() {
   const startConversation = async () => {
     await navigator.mediaDevices.getUserMedia({ audio: true });
     await conversation.startSession({
-      agentId: "agent_8401kmrag3adf5qv4gc619bwe4qq",
+      agentId: import.meta.env.VITE_ELEVENLABS_AGENT_ID,
       connectionType: "webrtc", // or "websocket"
     });
   };
@@ -74,7 +74,9 @@ function ConversationScreen() {
   });
 
   const start = async () => {
-    await conversation.startSession({ agentId: "agent_8401kmrag3adf5qv4gc619bwe4qq" });
+    await conversation.startSession({
+      agentId: process.env.EXPO_PUBLIC_ELEVENLABS_AGENT_ID,
+    });
   };
 
   return (
@@ -96,13 +98,18 @@ npm install @elevenlabs/convai-widget
 import "@elevenlabs/convai-widget";
 
 function App() {
-  return <elevenlabs-convai agent-id="agent_8401kmrag3adf5qv4gc619bwe4qq"></elevenlabs-convai>;
+  const agentId = import.meta.env.VITE_ELEVENLABS_AGENT_ID;
+  return <elevenlabs-convai agent-id={agentId}></elevenlabs-convai>;
 }
 
 Or use the CDN directly in HTML:
 
 <script src="https://elevenlabs.io/convai-widget/index.js" async></script>
-<elevenlabs-convai agent-id="agent_8401kmrag3adf5qv4gc619bwe4qq"></elevenlabs-convai>
+<script type="module">
+  const widget = document.createElement("elevenlabs-convai");
+  widget.setAttribute("agent-id", import.meta.env.VITE_ELEVENLABS_AGENT_ID);
+  document.body.append(widget);
+</script>
 
 ### 4. Python SDK (elevenlabs)
 
@@ -120,7 +127,7 @@ client = ElevenLabs(api_key=os.getenv("ELEVENLABS_API_KEY"))
 
 conversation = Conversation(
     client,
-    agent_id="agent_8401kmrag3adf5qv4gc619bwe4qq",
+    agent_id=os.getenv("ELEVENLABS_AGENT_ID"),
     requires_auth=False,
     audio_interface=DefaultAudioInterface(),
     callback_agent_response=lambda response: print(f"Agent: {response}"),
@@ -135,10 +142,10 @@ print(f"Conversation ID: {conversation_id}")
 
 ### 5. Direct WebSocket
 
-Endpoint: wss://api.elevenlabs.io/v1/convai/conversation?agent_id=agent_8401kmrag3adf5qv4gc619bwe4qq
+const agentId = import.meta.env.VITE_ELEVENLABS_AGENT_ID;
 
 const ws = new WebSocket(
-  "wss://api.elevenlabs.io/v1/convai/conversation?agent_id=agent_8401kmrag3adf5qv4gc619bwe4qq"
+  `wss://api.elevenlabs.io/v1/convai/conversation?agent_id=${encodeURIComponent(agentId)}`
 );
 
 ws.onopen = () => {
@@ -184,7 +191,7 @@ For low-latency, production-grade voice conversations, obtain a conversation tok
 
 // Server-side
 const response = await fetch(
-  `https://api.elevenlabs.io/v1/convai/conversation/token?agent_id=agent_8401kmrag3adf5qv4gc619bwe4qq`,
+  `https://api.elevenlabs.io/v1/convai/conversation/token?agent_id=${encodeURIComponent(process.env.ELEVENLABS_AGENT_ID)}`,
   { headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY } }
 );
 const { token } = await response.json();

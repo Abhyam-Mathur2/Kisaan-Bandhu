@@ -1,33 +1,29 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { useCallback } from "react";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Skeleton } from "../components/Skeleton";
 import { fetchClimateRiskAssessment } from "../data/climateService";
-import { STORAGE_KEYS } from "../data/storageKeys";
-import { useCachedResource } from "../hooks/useCachedResource";
+import { useLiveResource } from "../hooks/useLiveResource";
+import { useUserCoordinates } from "../hooks/useUserCoordinates";
 
 export function ClimatePage() {
   const reduceMotion = useReducedMotion();
-  const {
-    data,
-    isLoading,
-    error,
-    isCached,
-    staleLabel,
-    retry,
-  } = useCachedResource({
-    storageKey: STORAGE_KEYS.climateRisk,
-    fetcher: fetchClimateRiskAssessment,
-    staleAfterMinutes: 45,
-  });
+  const coordinates = useUserCoordinates();
+  const { lat, lon } = coordinates;
+  const fetcher = useCallback(
+    () => fetchClimateRiskAssessment({ lat, lon }),
+    [lat, lon]
+  );
+  const { data, isLoading, error, retry } = useLiveResource(fetcher);
 
   return (
     <div className="space-y-6 pb-10">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-black text-emerald-950">Climate Risk</h2>
-          <p className="text-sm text-emerald-900/70">Last known assessment is served as stale cache when needed.</p>
+          <p className="text-sm text-emerald-900/70">Live forecast assessed by the climate stress model.</p>
         </div>
         <Button variant="secondary" size="sm" onClick={retry}>
           <RefreshCw size={16} />
@@ -42,32 +38,32 @@ export function ClimatePage() {
         <motion.div initial={reduceMotion ? false : { opacity: 0, y: 10 }} animate={reduceMotion ? {} : { opacity: 1, y: 0 }}>
           <Card className="bg-white border border-emerald-100 p-6 sm:p-8" hover={false}>
             <div className="mb-5 flex flex-wrap items-center gap-2">
-              <RiskBadge level={data.riskLevel} />
-              {isCached ? <Badge label={`Stale (${staleLabel})`} tone="amber" /> : <Badge label={`Updated ${staleLabel}`} tone="emerald" />}
+              <RiskBadge level={data.riskTier} />
+              <Badge label="Live ML prediction" tone="emerald" />
             </div>
 
             <div className="mb-5 flex items-start gap-3 rounded-2xl bg-slate-50 p-4">
               <AlertTriangle className="mt-0.5 text-amber-600" size={20} />
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Risk Summary</p>
-                <p className="mt-1 text-sm font-medium text-slate-700">{data.summary}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Mitigation Advice</p>
+                <p className="mt-1 text-sm font-medium text-slate-700">{data.mitigationAdvice}</p>
               </div>
             </div>
 
             <div className="mb-5 rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
               <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700/70">Risk Score</p>
-              <p className="text-3xl font-black text-emerald-900">{data.score}/100</p>
+              <p className="text-3xl font-black text-emerald-900">{Math.round(data.riskScore)}/100</p>
             </div>
 
             <ul className="space-y-2">
-              {data.recommendations.map((item) => (
-                <li key={item} className="rounded-xl border border-emerald-100 px-3 py-2 text-sm text-slate-700">
-                  {item}
+              {data.drivers.map((driver) => (
+                <li key={driver.feature} className="rounded-xl border border-emerald-100 px-3 py-2 text-sm text-slate-700">
+                  <span className="font-semibold">{driver.label}:</span> {driver.value} {driver.unit}{" "}
+                  <span className="text-slate-500">(importance {Math.round(driver.importance * 100)}%)</span>
                 </li>
               ))}
             </ul>
-
-            {error ? <p className="mt-4 text-sm font-medium text-amber-700">{error}</p> : null}
+            <p className="mt-4 text-xs text-slate-500">{data.labelDisclaimer}</p>
           </Card>
         </motion.div>
       ) : null}
@@ -100,19 +96,23 @@ function ErrorState({ message, onRetry }) {
 }
 
 function RiskBadge({ level }) {
+  const normalizedLevel = level?.toLowerCase();
   const map = {
-    Low: "bg-emerald-100 text-emerald-800",
-    Moderate: "bg-amber-100 text-amber-800",
-    High: "bg-red-100 text-red-700",
+    low: "bg-emerald-100 text-emerald-800",
+    moderate: "bg-amber-100 text-amber-800",
+    high: "bg-red-100 text-red-700",
   };
 
-  return <span className={`rounded-full px-3 py-1 text-xs font-bold ${map[level] || map.Moderate}`}>{level} Risk</span>;
+  return (
+    <span className={`rounded-full px-3 py-1 text-xs font-bold ${map[normalizedLevel] || map.moderate}`}>
+      {level} Weather Stress
+    </span>
+  );
 }
 
 function Badge({ label, tone }) {
   const toneMap = {
     emerald: "bg-emerald-100 text-emerald-800",
-    amber: "bg-amber-100 text-amber-800",
   };
   return <span className={`rounded-full px-3 py-1 text-xs font-bold ${toneMap[tone]}`}>{label}</span>;
 }

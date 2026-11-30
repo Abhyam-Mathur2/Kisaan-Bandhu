@@ -13,13 +13,17 @@ import {
 import { cn } from "../utils/cn";
 import { Link } from "react-router-dom";
 import { edgeGet } from "../utils/api";
+import { fetchLiveAdvisoryContext } from "../data/advisoryContext";
+import { useUserCoordinates } from "../hooks/useUserCoordinates";
 
-const AGENT_ID = import.meta.env.VITE_ELEVENLABS_AGENT_ID || "agent_8401kmrag3adf5qv4gc619bwe4qq";
+const AGENT_ID = import.meta.env.VITE_ELEVENLABS_AGENT_ID;
 
 // Inner component – must live inside <ConversationProvider>
 function BandhuVoiceUI() {
   const [errorMsg, setErrorMsg] = useState(null);
   const [isConnecting, setIsConnecting] = useState(false);
+  const coordinates = useUserCoordinates();
+  const { lat, lon } = coordinates;
 
   const conversation = useConversation({
     onConnect: () => {
@@ -46,28 +50,38 @@ function BandhuVoiceUI() {
       setErrorMsg(null);
       setIsConnecting(true);
 
-      // Request mic permission
-      await navigator.mediaDevices.getUserMedia({ audio: true });
-
-      // Try to get a signed token from edge function for secure WebRTC
-      let sessionOptions = { agentId: AGENT_ID };
-      try {
-        const { token } = await edgeGet("voice-token");
-        if (token) {
-          sessionOptions = { conversationToken: token, connectionType: "webrtc" };
-          console.log("🔐 Using signed WebRTC token from Supabase Edge Function");
-        }
-      } catch {
-        console.warn("⚠️ voice-token edge function unavailable – using direct agentId");
+      if (!AGENT_ID) {
+        throw new Error("Missing VITE_ELEVENLABS_AGENT_ID. Configure the Bandhu voice agent.");
       }
 
-      conversation.startSession(sessionOptions);
+      // Request mic permission
+      const permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      permissionStream.getTracks().forEach((track) => track.stop());
+
+      const farmContext = await fetchLiveAdvisoryContext({ lat, lon });
+      const { token } = await edgeGet("voice-token");
+      if (!token) {
+        throw new Error("ElevenLabs did not return a signed conversation token.");
+      }
+
+      await conversation.startSession({
+        conversationToken: token,
+        connectionType: "webrtc",
+        dynamicVariables: { farm_context: farmContext },
+        overrides: {
+          agent: {
+            prompt: {
+              prompt: `You are Bandhu, an agricultural voice assistant. Use current verified farm data below when answering weather, crop, and climate questions. Be concise, explain uncertainty, and never claim the data is a guaranteed prediction.\n\n${farmContext}`,
+            },
+          },
+        },
+      });
     } catch (error) {
       console.error("Mic / Session Error:", error);
-      setErrorMsg("Could not start Bandhu. Please allow microphone access and try again.");
+      setErrorMsg(error?.message || "Could not start Bandhu. Check location and service configuration.");
       setIsConnecting(false);
     }
-  }, [conversation]);
+  }, [conversation, lat, lon]);
 
   const stopConversation = useCallback(() => {
     conversation.endSession();
@@ -308,6 +322,14 @@ function BandhuVoiceUI() {
 
 // Outer component that provides the ElevenLabs context
 export function VoiceAssistantPage() {
+  if (!AGENT_ID) {
+    return (
+      <div className="rounded-2xl border border-red-100 bg-white p-6 text-sm font-semibold text-red-700">
+        Missing VITE_ELEVENLABS_AGENT_ID. Configure the Bandhu voice agent to continue.
+      </div>
+    );
+  }
+
   return (
     <ConversationProvider agentId={AGENT_ID}>
       <BandhuVoiceUI />

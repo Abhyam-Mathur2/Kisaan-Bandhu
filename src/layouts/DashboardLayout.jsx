@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { 
   LayoutDashboard, 
@@ -25,7 +25,8 @@ import VoiceButton from "../components/VoiceButton";
 import LanguageToggle from "../components/LanguageToggle";
 import OfflineBanner from "../components/OfflineBanner";
 import BandhuAssistant from "../components/BandhuAssistant";
-import { getStoredAlerts } from "../data/alertsService";
+import { useLocationAlerts } from "../hooks/useLocationAlerts";
+import { useUserCoordinates } from "../hooks/useUserCoordinates";
 import { STORAGE_KEYS } from "../data/storageKeys";
 import { useLanguage } from "../context/LanguageContext";
 
@@ -33,7 +34,15 @@ export function DashboardLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useLanguage();
-  const [alerts, setAlerts] = useState(() => getStoredAlerts());
+  const coordinates = useUserCoordinates();
+  const {
+    alerts,
+    error: alertsError,
+    isLoading: alertsLoading,
+    location: alertLocation,
+    weather: alertWeather,
+    riskError: climateRiskError,
+  } = useLocationAlerts(coordinates);
   const [isBandhuOpen, setIsBandhuOpen] = useState(false);
 
   function handleLogout() {
@@ -56,16 +65,6 @@ export function DashboardLayout() {
     ],
     [t]
   );
-
-  useEffect(() => {
-    function handleAlertsUpdated(event) {
-      setAlerts(Array.isArray(event.detail) ? event.detail : getStoredAlerts());
-    }
-    window.addEventListener("kb:alerts-updated", handleAlertsUpdated);
-    return () => window.removeEventListener("kb:alerts-updated", handleAlertsUpdated);
-  }, []);
-
-  const unreadCount = useMemo(() => alerts.filter((item) => !item.read).length, [alerts]);
 
   return (
     <div className="flex h-screen bg-[#F8FAF9] overflow-hidden relative font-sans">
@@ -125,7 +124,7 @@ export function DashboardLayout() {
 
           <div className="flex items-center gap-4">
             <LanguageToggle compact />
-            <AlertSystem unreadCount={unreadCount} />
+            <AlertSystem alertCount={alerts.length} />
             <div className="flex items-center gap-3 pl-4 border-l border-emerald-100">
                <div className="flex flex-col items-end">
                 <span className="text-xs font-bold text-slate-800">Farmer John</span>
@@ -141,7 +140,7 @@ export function DashboardLayout() {
         <OfflineBanner />
 
         <section className="flex-1 overflow-y-auto p-8 scroll-smooth z-10">
-          <Outlet />
+          <Outlet context={{ alerts, alertsError, alertsLoading, alertLocation, climateRiskError }} />
         </section>
       </main>
 
@@ -183,11 +182,11 @@ export function DashboardLayout() {
             <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-4">Quick Insights</h4>
             <div className="space-y-3">
               {[
-                { label: "Crop Health", value: "Excellent", color: "text-emerald-600" },
-                { label: "Weather Risk", value: "Low", color: "text-amber-600" },
-                { label: "Next Action", value: "Irrigation in 2d", color: "text-slate-600" }
-              ].map((stat, i) => (
-                <div key={i} className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl border border-slate-100/50">
+                { label: "Current conditions", value: alertWeather?.description || (alertsError ? "Unavailable" : "Loading live weather"), color: "text-emerald-600" },
+                { label: "Weather alerts", value: alertsLoading ? "Loading" : `${alerts.length} active`, color: "text-amber-600" },
+                { label: "Farm location", value: alertLocation || (alertsError ? "Location unavailable" : "Locating"), color: "text-slate-600" }
+              ].map((stat) => (
+                <div key={stat.label} className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl border border-slate-100/50">
                   <span className="text-[11px] font-bold text-slate-500">{stat.label}</span>
                   <span className={cn("text-[11px] font-black", stat.color)}>{stat.value}</span>
                 </div>
@@ -198,7 +197,7 @@ export function DashboardLayout() {
           <div className="pt-4">
              <div className="bg-amber-50 rounded-3xl p-4 border border-amber-100">
                 <p className="text-[10px] text-amber-800 font-bold leading-relaxed">
-                  "Bandhu suggests checking your Wheat field tomorrow morning due to rising humidity."
+                  {alerts[0]?.description || "No active weather alerts are available for this location."}
                 </p>
              </div>
           </div>

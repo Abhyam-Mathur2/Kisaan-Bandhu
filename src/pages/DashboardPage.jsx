@@ -14,9 +14,8 @@ import {
 import { Card } from "../components/Card";
 import { Button } from "../components/Button";
 import { cn } from "../utils/cn";
-import { useCachedResource } from "../hooks/useCachedResource";
+import { useLiveResource } from "../hooks/useLiveResource";
 import { fetchWeather } from "../data/weatherService";
-import { STORAGE_KEYS } from "../data/storageKeys";
 import { useUserCoordinates } from "../hooks/useUserCoordinates";
 
 const container = {
@@ -36,12 +35,9 @@ const item = {
 
 export function DashboardPage() {
   const coords = useUserCoordinates();
-  const weatherFetcher = useCallback(() => fetchWeather(coords.lat, coords.lon), [coords.lat, coords.lon]);
-  const { data: weather } = useCachedResource({
-    storageKey: STORAGE_KEYS.weather,
-    fetcher: weatherFetcher,
-    staleAfterMinutes: 20,
-  });
+  const { lat, lon } = coords;
+  const weatherFetcher = useCallback(() => fetchWeather(lat, lon), [lat, lon]);
+  const { data: weather, error: weatherError } = useLiveResource(weatherFetcher);
 
   return (
     <div className="space-y-10 pb-20">
@@ -57,7 +53,7 @@ export function DashboardPage() {
             <p className="text-emerald-50/70 font-medium text-lg max-w-xl">
               {weather?.description
                 ? `Current weather: ${weather.description}.`
-                : "Fetching live weather for your area."} {" "}
+                : weatherError || "Fetching live weather for your area."} {" "}
               {typeof weather?.humidity === "number"
                 ? `Humidity is ${weather.humidity}%.`
                 : "Humidity data will appear shortly."}
@@ -183,7 +179,7 @@ export function DashboardPage() {
             <FeatureCard 
               icon={Sprout}
               title="Crop Recommendation"
-              desc="AI analyzed soil health, climate data and historical trends."
+              desc="Live soil and weather inputs ranked by the trained crop model."
               buttonText="Get Recommendation"
               color="bg-emerald-600"
             />
@@ -200,7 +196,6 @@ export function DashboardPage() {
 
         {/* Sidebar Column */}
         <div className="space-y-8">
-          {/* Today's Tip */}
           <motion.div
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
@@ -209,10 +204,12 @@ export function DashboardPage() {
             <div className="relative z-10">
               <div className="flex items-center gap-3 text-amber-700 mb-4">
                 <Lightbulb size={24} className="group-hover:rotate-12 transition-transform" />
-                <span className="font-black uppercase tracking-widest text-xs">Today's Tip</span>
+                <span className="font-black uppercase tracking-widest text-xs">Live Weather</span>
               </div>
               <p className="text-amber-900/80 font-medium leading-relaxed italic">
-                "Adding mulching layers can reduce water evaporation by up to 40% in this week's heat."
+                {weather
+                  ? `${weather.description}. Temperature ${weather.temperature}°C, humidity ${weather.humidity}%.`
+                  : weatherError || "Live weather is unavailable. Allow location access and check the API configuration."}
               </p>
             </div>
             <Leaf className="absolute -bottom-4 -right-4 text-amber-200/50 w-24 h-24 rotate-12" />
@@ -220,11 +217,11 @@ export function DashboardPage() {
 
           <StatCard 
             icon={CloudRain} 
-            title="Rain Risk" 
+            title="24h Rain Chance"
             value={`${weather?.precipitationChance ?? 0}%`} 
-            trend={(weather?.precipitationChance ?? 0) >= 70 ? "High" : (weather?.precipitationChance ?? 0) >= 40 ? "Moderate" : "Low"} 
+            trend={`${weather?.rainPrediction?.expectedRainMm24h ?? 0} mm`}
             color="bg-sky-100 text-sky-700"
-            data={(weather?.rainPrediction?.hourlyChances?.length ? weather.rainPrediction.hourlyChances : [10, 15, 8, 20, 12, 12]).map((x) => Math.max(5, x))}
+            data={(weather?.rainPrediction?.hourlyChances || []).map((x) => Math.max(5, x))}
           />
         </div>
       </div>

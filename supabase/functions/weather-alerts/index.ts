@@ -18,15 +18,27 @@ Deno.serve(async (req: Request) => {
     return error("Location is required. Use /weather-alerts/<location>", 400);
   }
 
-  const supabase = createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-  );
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    return error("Weather alerts storage is not configured.", 503);
+  }
+
+  let decodedLocation: string;
+  try {
+    decodedLocation = decodeURIComponent(location);
+  } catch {
+    return error("Location path is invalid.", 400);
+  }
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey);
 
   const { data, error: dbError } = await supabase
     .from("weather_alerts")
     .select("*")
-    .eq("location_name", decodeURIComponent(location));
+    .eq("location_name", decodedLocation)
+    .order("created_at", { ascending: false })
+    .limit(100);
 
   if (dbError) {
     return error(`Database error: ${dbError.message}`, 500);

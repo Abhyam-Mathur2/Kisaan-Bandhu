@@ -72,3 +72,29 @@ class ChatRequest(BaseModel):
     user_id: UUID
     messages: List[ChatMessage]
     language: Optional[str] = "en"
+
+class LocationCoordinates(BaseModel):
+    lat: float
+    lon: float
+
+class CropRecommendationRequest(BaseModel):
+    nitrogen: float
+    phosphorus: float
+    potassium: float
+    ph: float
+    temperature: float
+    humidity: float
+    rainfall: float
+    rainfall_period_days: int
+    location: str
+    coordinates: LocationCoordinates
+    source: Optional[str] = None
+    source_location: Optional[Dict[str, Any]] = None
+    sample_distance_km: Optional[float] = None
+
+class ClimateRiskRequest(BaseModel):
+    location: str
+    coordinates: LocationCoordinates
+    weather_features: Dict[str, float]
+    current_weather: Optional[Dict[str, Any]] = None
+    forecast_weather: Optional[Dict[str, Any]] = None

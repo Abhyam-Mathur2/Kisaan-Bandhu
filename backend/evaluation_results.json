@@ -1,0 +1,79 @@
+{
+  "sources": {
+    "crop": {
+      "citation": "Mali, S. (2024). Crop Recommendation dataset (v2). Figshare. https://doi.org/10.6084/m9.figshare.26308696.v2 (CC BY 4.0)",
+      "download_url": "https://ndownloader.figshare.com/files/47707906",
+      "license": "CC BY 4.0"
+    },
+    "climate": {
+      "citation": "NASA POWER daily meteorological data (CC BY 4.0)",
+      "api": "https://power.larc.nasa.gov/api/temporal/daily/point",
+      "license": "CC BY 4.0",
+      "period": {
+        "start": "2015-01-01",
+        "end": "2024-12-31"
+      },
+      "locations": [
+        "Punjab",
+        "Haryana",
+        "Uttar Pradesh",
+        "Rajasthan",
+        "Bihar",
+        "West Bengal",
+        "Maharashtra",
+        "Karnataka",
+        "Andhra Pradesh",
+        "Tamil Nadu"
+      ],
+      "label_disclosure": "Climate categories are a threshold-derived weather-stress proxy, not observed crop loss or field-level impact."
+    }
+  },
+  "crop_recommendation": {
+    "rows": 2200,
+    "classes": 22,
+    "metrics": {
+      "decision_tree": {
+        "top_1_accuracy": 0.9795454545454545,
+        "top_3_accuracy": 0.9795454545454545,
+        "macro_f1": 0.9794231513743707
+      },
+      "random_forest": {
+        "top_1_accuracy": 0.9931818181818182,
+        "top_3_accuracy": 1.0,
+        "macro_f1": 0.9931775541531639
+      },
+      "gradient_boosting": {
+        "top_1_accuracy": 0.9886363636363636,
+        "top_3_accuracy": 0.9977272727272727,
+        "macro_f1": 0.9887226097483732
+      }
+    }
+  },
+  "climate_risk": {
+    "rows": 36490,
+    "proxy_class_counts": {
+      "low": 20994,
+      "moderate": 8610,
+      "high": 6886
+    },
+    "held_out_locations": [
+      "Bihar",
+      "Punjab",
+      "Uttar Pradesh"
+    ],
+    "metrics": {
+      "threshold_baseline": {
+        "precision_macro": 1.0,
+        "recall_macro": 1.0,
+        "macro_f1": 1.0,
+        "brier_score": 0.0
+      },
+      "random_forest": {
+        "precision_macro": 0.9986626865202436,
+        "recall_macro": 0.9985399336103192,
+        "macro_f1": 0.9986002291886714,
+        "brier_score": 0.004233705835185692
+      }
+    }
+  }
+}

@@ -1,28 +1,18 @@
 
 
-function randomDelay() {
-  return 800 + Math.floor(Math.random() * 700);
-}
-
 function buildRainPrediction(forecastJson) {
   const items = Array.isArray(forecastJson?.list) ? forecastJson.list.slice(0, 8) : [];
-
   if (items.length === 0) {
-    return {
-      chance24h: 0,
-      expectedRainMm24h: 0,
-      likelyStartLocal: null,
-      hourlyChances: [],
-    };
+    throw new Error("OpenWeather forecast response contains no forecast periods.");
   }
 
-  const hourlyChances = items.map((item) => Math.round((item?.pop || 0) * 100));
+  const hourlyChances = items.map((item) => Math.round(Number(item.pop || 0) * 100));
   const chance24h = Math.max(...hourlyChances);
-  const expectedRainMm24h = Math.round(
-    items.reduce((sum, item) => sum + Number(item?.rain?.["3h"] || 0), 0)
+  const expectedRainMm24h = Number(
+    items.reduce((sum, item) => sum + Number(item.rain?.["3h"] || 0), 0).toFixed(1)
   );
 
-  const likelyStart = items.find((item) => (item?.pop || 0) >= 0.4);
+  const likelyStart = items.find((item) => Number(item.pop || 0) >= 0.4);
   const likelyStartLocal = likelyStart?.dt_txt
     ? new Date(likelyStart.dt_txt).toLocaleString()
     : null;
@@ -36,7 +26,18 @@ function buildRainPrediction(forecastJson) {
 }
 
 function toWeatherPayload(currentJson, forecastJson, lat, lon) {
-  const firstForecast = forecastJson?.list?.[0] || {};
+  const forecastItems = Array.isArray(forecastJson?.list) ? forecastJson.list : [];
+  const temperature = Number(currentJson?.main?.temp);
+  const humidity = Number(currentJson?.main?.humidity);
+  const windSpeedMs = Number(currentJson?.wind?.speed);
+  if (
+    !forecastItems.length
+    || !Number.isFinite(temperature)
+    || !Number.isFinite(humidity)
+    || !Number.isFinite(windSpeedMs)
+  ) {
+    throw new Error("OpenWeather returned incomplete current or forecast data.");
+  }
   const rainPrediction = buildRainPrediction(forecastJson);
   const city = currentJson?.name;
   const country = currentJson?.sys?.country;
@@ -44,32 +45,65 @@ function toWeatherPayload(currentJson, forecastJson, lat, lon) {
     ? `${city}, ${country}`
     : city || `${lat.toFixed(2)}, ${lon.toFixed(2)}`;
 
+  const nextFiveDayItems = forecastItems.slice(0, 40);
+  const temperatures = nextFiveDayItems.map((item) => Number(item.main?.temp));
+  if (temperatures.some((value) => !Number.isFinite(value))) {
+    throw new Error("OpenWeather forecast is missing temperature values.");
+  }
+  const averageForecastTemperature = temperatures.reduce((sum, value) => sum + value, 0)
+    / nextFiveDayItems.length;
+  const rainfall5dMm = nextFiveDayItems.reduce(
+    (sum, item) => sum + Number(item.rain?.["3h"] || 0),
+    0
+  );
+
   return {
     location: readableLocation,
-    temperature: Math.round(currentJson?.main?.temp ?? 0),
-    humidity: Math.round(currentJson?.main?.humidity ?? 0),
-    windSpeed: Math.round(currentJson?.wind?.speed ?? 0),
-    precipitationChance: rainPrediction.chance24h || Math.round((firstForecast?.pop || 0) * 100),
-    description: currentJson?.weather?.[0]?.description || "Live weather from OpenWeather",
+    city,
+    country,
+    temperature: Math.round(temperature),
+    humidity: Math.round(humidity),
+    windSpeed: Math.round(windSpeedMs * 3.6),
+    precipitationChance: rainPrediction.chance24h,
+    description: currentJson.weather?.[0]?.description || "Current conditions",
     rainPrediction,
+    climateFeatures: {
+      temperatureAnomalyC: Number((averageForecastTemperature - temperature).toFixed(2)),
+      rainfall24hMm: Number(rainPrediction.expectedRainMm24h.toFixed(2)),
+      rainfall5dMm: Number(rainfall5dMm.toFixed(2)),
+      humidityPct: humidity,
+      windSpeedMs,
+    },
+    current: currentJson,
+    forecast: forecastJson,
     fetchedAt: new Date().toISOString(),
+    coordinates: { lat, lon },
   };
 }
 
-export async function fetchWeather(lat = 30.90, lon = 75.85) {
-  const delay = randomDelay();
-  console.log("[Weather] Fetch started", { lat, lon, delay });
-  await new Promise((resolve) => setTimeout(resolve, delay));
-
+export async function fetchWeather(lat, lon) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    throw new Error("A valid geolocation is required to fetch live weather.");
+  }
   const apiKey = import.meta.env.VITE_OPENWEATHER_API_KEY;
-  const baseUrl = import.meta.env.VITE_OPENWEATHER_BASE_URL || "https://api.openweathermap.org";
+  const baseUrl = import.meta.env.VITE_OPENWEATHER_BASE_URL;
 
   if (!apiKey) {
-    throw new Error("Missing VITE_OPENWEATHER_API_KEY. Please provide a real API key.");
+    throw new Error("Missing VITE_OPENWEATHER_API_KEY. Configure live weather access.");
+  }
+  if (!baseUrl) {
+    throw new Error("Missing VITE_OPENWEATHER_BASE_URL. Configure the OpenWeather API base URL.");
   }
 
-  const currentUrl = `${baseUrl}/data/2.5/weather?lat=${lat}&lon=${lon}&appid=${apiKey}&units=metric`;
-  const forecastUrl = `${baseUrl}/data/2.5/forecast?lat=${lat}&lon=${lon}&appid=${apiKey}&units=metric`;
+  const normalizedBaseUrl = baseUrl.replace(/\/$/, "");
+  const params = new URLSearchParams({
+    lat: String(lat),
+    lon: String(lon),
+    appid: apiKey,
+    units: "metric",
+  });
+  const currentUrl = `${normalizedBaseUrl}/data/2.5/weather?${params}`;
+  const forecastUrl = `${normalizedBaseUrl}/data/2.5/forecast?${params}`;
 
   try {
     const [currentResponse, forecastResponse] = await Promise.all([
@@ -90,11 +124,8 @@ export async function fetchWeather(lat = 30.90, lon = 75.85) {
       forecastResponse.json(),
     ]);
 
-    const payload = toWeatherPayload(currentData, forecastData, lat, lon);
-    console.log("[Weather] OpenWeather success", payload);
-    return payload;
+    return toWeatherPayload(currentData, forecastData, lat, lon);
   } catch (error) {
-    console.error("[Weather] OpenWeather API failed:", error.message);
-    throw error;
+    throw new Error(`Live OpenWeather request failed: ${error.message}`);
   }
 }

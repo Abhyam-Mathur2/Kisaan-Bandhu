@@ -4,9 +4,8 @@ import { useCallback } from "react";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Skeleton } from "../components/Skeleton";
-import { STORAGE_KEYS } from "../data/storageKeys";
 import { fetchWeather } from "../data/weatherService";
-import { useCachedResource } from "../hooks/useCachedResource";
+import { useLiveResource } from "../hooks/useLiveResource";
 import { useUserCoordinates } from "../hooks/useUserCoordinates";
 
 export function WeatherPage() {
@@ -14,26 +13,14 @@ export function WeatherPage() {
   const coords = useUserCoordinates();
   const weatherFetcher = useCallback(() => fetchWeather(coords.lat, coords.lon), [coords.lat, coords.lon]);
 
-  const {
-    data,
-    isLoading,
-    error,
-    isCached,
-    isStale,
-    staleLabel,
-    retry,
-  } = useCachedResource({
-    storageKey: STORAGE_KEYS.weather,
-    fetcher: weatherFetcher,
-    staleAfterMinutes: 20,
-  });
+  const { data, isLoading, error, retry } = useLiveResource(weatherFetcher);
 
   return (
     <div className="space-y-6 pb-10">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-black text-emerald-950">Weather Snapshot</h2>
-          <p className="text-sm text-emerald-900/70">OpenWeather live fetch with cached fallback.</p>
+          <p className="text-sm text-emerald-900/70">Current conditions and forecast from OpenWeather.</p>
         </div>
         <Button variant="secondary" size="sm" onClick={retry}>
           <RefreshCw size={16} />
@@ -48,8 +35,7 @@ export function WeatherPage() {
         <motion.div initial={reduceMotion ? false : { opacity: 0, y: 10 }} animate={reduceMotion ? {} : { opacity: 1, y: 0 }}>
           <Card className="bg-white border border-emerald-100 p-6 sm:p-8" hover={false}>
             <div className="mb-4 flex flex-wrap items-center gap-2">
-              <StatusBadge label={isCached ? "Cached" : "Live"} tone={isCached ? "amber" : "emerald"} />
-              <StatusBadge label={isStale ? `Stale (${staleLabel})` : `Fresh (${staleLabel})`} tone={isStale ? "red" : "slate"} />
+              <StatusBadge label={`Live · ${new Date(data.fetchedAt).toLocaleTimeString()}`} tone="emerald" />
             </div>
 
             <div className="mb-6 flex items-start gap-3">
@@ -127,9 +113,6 @@ function ErrorState({ message, onRetry }) {
 function StatusBadge({ label, tone }) {
   const map = {
     emerald: "bg-emerald-100 text-emerald-800",
-    amber: "bg-amber-100 text-amber-800",
-    red: "bg-red-100 text-red-700",
-    slate: "bg-slate-100 text-slate-700",
   };
   return <span className={`rounded-full px-3 py-1 text-xs font-bold ${map[tone]}`}>{label}</span>;
 }

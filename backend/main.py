@@ -1,19 +1,29 @@
 from fastapi import FastAPI, HTTPException, Depends, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from supabase import create_client, Client
+from groq import APIError as GroqAPIError
+from postgrest.exceptions import APIError as PostgrestAPIError
 import os
 import asyncio
 import httpx
+import json
+import pickle
+import hashlib
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
 from dotenv import load_dotenv
 from typing import List, Optional
 from uuid import UUID
 from groq import Groq, AsyncGroq
 import io
+import joblib
+import numpy as np
 
 from schemas import (
     Profile, ProfileBase, Field, FieldCreate,
     SoilReport, Recommendation, Alert,
-    ChatRequest, ChatMessage
+    ChatRequest, ChatMessage, CropRecommendationRequest, ClimateRiskRequest
 )
 
 # Load environment variables
@@ -37,14 +47,418 @@ app.add_middleware(
 # Initialize Supabase & Groq
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_ANON_KEY")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
-ELEVENLABS_AGENT_ID = "agent_8401kmrag3adf5qv4gc619bwe4qq"
+ELEVENLABS_AGENT_ID = os.getenv("ELEVENLABS_AGENT_ID")
 BHASHINI_API_KEY = os.getenv("BHASHINI_API_KEY")
 BHASHINI_USER_ID = os.getenv("BHASHINI_USER_ID")
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+supabase_admin: Optional[Client] = (
+    create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
+    if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+    else None
+)
 groq_client = AsyncGroq(api_key=GROQ_API_KEY)
+logger = logging.getLogger(__name__)
+
+MODEL_DIR = Path(__file__).resolve().parent / "models"
+MODEL_PATHS = {
+    "crop": Path(os.getenv("CROP_MODEL_PATH", MODEL_DIR / "crop_recommendation.joblib")),
+    "climate": Path(os.getenv("CLIMATE_MODEL_PATH", MODEL_DIR / "climate_risk.joblib")),
+}
+MODEL_CACHE = {}
+CLIMATE_FEATURE_NAMES = [
+    "temperature_anomaly_c",
+    "precipitation_24h_mm",
+    "precipitation_5d_mm",
+    "humidity_pct",
+    "wind_speed_ms",
+]
+
+
+def load_model_bundle(name: str):
+    if name not in MODEL_PATHS:
+        raise ValueError(f"Unknown model: {name}")
+    path = MODEL_PATHS[name]
+    if not path.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail=f"The trained {name} model is not installed. Run backend/evaluate_baselines.py to train it.",
+        )
+    cached = MODEL_CACHE.get(name)
+    if cached and cached[0] == path and cached[1] == path.stat().st_mtime:
+        return cached[2]
+    try:
+        bundle = joblib.load(path)
+    except (OSError, ValueError, pickle.UnpicklingError, ModuleNotFoundError) as exc:
+        logger.exception("Could not load %s model artifact", name)
+        raise HTTPException(status_code=503, detail=f"The trained {name} model artifact could not be loaded.") from exc
+    if not isinstance(bundle, dict) or "model" not in bundle:
+        raise HTTPException(status_code=503, detail=f"The trained {name} model artifact has an invalid format.")
+    MODEL_CACHE[name] = (path, path.stat().st_mtime, bundle)
+    return bundle
+
+
+def checked_feature_vector(values, names, name):
+    try:
+        vector = np.asarray([[float(values[field]) for field in names]], dtype=float)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Missing or invalid {name} model features.") from exc
+    if not np.isfinite(vector).all():
+        raise HTTPException(status_code=422, detail=f"{name} model features must be finite numbers.")
+    return vector
+
+
+def climate_risk_score(probabilities, class_names):
+    weights = {"low": 0.0, "moderate": 50.0, "high": 100.0}
+    return sum(float(probability) * weights[class_name] for probability, class_name in zip(probabilities, class_names))
+
+
+def climate_drivers(bundle, vector, baseline_score, feature_names):
+    model = bundle["model"]
+    reference = bundle.get("feature_reference")
+    if not isinstance(reference, dict):
+        raise HTTPException(status_code=503, detail="Climate model is missing feature reference values.")
+
+    effects = []
+    for index, feature in enumerate(feature_names):
+        counterfactual = vector.copy()
+        try:
+            counterfactual[0, index] = float(reference[feature])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail="Climate model feature references are invalid.") from exc
+        probabilities = model.predict_proba(counterfactual)[0]
+        class_names = bundle.get("class_names") or [str(value).lower() for value in model.classes_]
+        contribution = baseline_score - climate_risk_score(probabilities, class_names)
+        effects.append({
+            "feature": feature,
+            "value": float(vector[0, index]),
+            "contribution": float(contribution),
+        })
+
+    total_effect = sum(abs(item["contribution"]) for item in effects)
+    for item in effects:
+        item["importance"] = (
+            abs(item["contribution"]) / total_effect if total_effect else 0.0
+        )
+    effects.sort(key=lambda item: abs(item["contribution"]), reverse=True)
+    labels = {
+        "temperature_anomaly_c": "Forecast temperature change",
+        "precipitation_24h_mm": "24-hour precipitation",
+        "precipitation_5d_mm": "5-day precipitation",
+        "humidity_pct": "Humidity",
+        "wind_speed_ms": "Wind speed",
+    }
+    units = {
+        "temperature_anomaly_c": "°C",
+        "precipitation_24h_mm": "mm",
+        "precipitation_5d_mm": "mm",
+        "humidity_pct": "%",
+        "wind_speed_ms": "m/s",
+    }
+    return [
+        {
+            **item,
+            "label": labels[item["feature"]],
+            "unit": units[item["feature"]],
+        }
+        for item in effects[:3]
+    ]
+
+
+def require_persistence():
+    if supabase_admin is None:
+        raise HTTPException(status_code=503, detail="Supabase service-role storage is not configured.")
+    return supabase_admin
+
+
+def require_groq():
+    if not GROQ_API_KEY:
+        raise HTTPException(status_code=503, detail="Groq agronomic reasoning is not configured.")
+
+
+def persist_high_risk_weather_alert(supabase_client, location, risk_score, drivers, now, description):
+    event_key = hashlib.sha256(
+        f"{location.casefold()}|{now.strftime('%Y%m%d%H')}".encode("utf-8")
+    ).hexdigest()
+    try:
+        supabase_client.table("weather_alerts").upsert(
+            {
+                "location_name": location,
+                "alert_type": "High weather stress",
+                "description": description,
+                "severity": "high",
+                "starts_at": now.isoformat(),
+                "risk_score": round(risk_score, 2),
+                "feature_drivers": drivers,
+                "event_key": event_key,
+            },
+            on_conflict="event_key",
+        ).execute()
+    except PostgrestAPIError as exc:
+        logger.exception("Could not save a high-risk weather alert")
+        raise HTTPException(status_code=503, detail="High-risk weather alert could not be saved to Supabase.") from exc
+
+
+@app.post("/crop-recommendation")
+async def recommend_crops(request: CropRecommendationRequest):
+    if not request.location.strip():
+        raise HTTPException(status_code=422, detail="A live farm location is required.")
+    if request.ph < 0 or request.ph > 14 or request.humidity < 0 or request.humidity > 100:
+        raise HTTPException(status_code=422, detail="Soil pH must be 0–14 and humidity must be 0–100 percent.")
+    if request.rainfall_period_days < 1:
+        raise HTTPException(status_code=422, detail="rainfall_period_days must be a positive number.")
+
+    supabase_client = require_persistence()
+    require_groq()
+    bundle = load_model_bundle("crop")
+    feature_names = bundle.get("feature_names")
+    expected_names = ["nitrogen", "phosphorus", "potassium", "ph", "temperature", "humidity", "rainfall"]
+    if feature_names != expected_names:
+        raise HTTPException(status_code=503, detail="Crop model feature schema is incompatible with the API.")
+    features = {
+        "nitrogen": request.nitrogen,
+        "phosphorus": request.phosphorus,
+        "potassium": request.potassium,
+        "ph": request.ph,
+        "temperature": request.temperature,
+        "humidity": request.humidity,
+        "rainfall": request.rainfall,
+    }
+    vector = checked_feature_vector(features, feature_names, "crop recommendation")
+    model = bundle["model"]
+    if not hasattr(model, "predict_proba"):
+        raise HTTPException(status_code=503, detail="Crop model does not provide confidence scores.")
+
+    probabilities = model.predict_proba(vector)[0]
+    class_names = [str(value) for value in model.classes_]
+    ranked_indices = np.argsort(probabilities)[::-1][:3]
+    candidates = [
+        {"crop": class_names[index], "confidence": float(probabilities[index])}
+        for index in ranked_indices
+    ]
+
+    try:
+        response = await groq_client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            temperature=0.2,
+            max_tokens=700,
+            response_format={"type": "json_object"},
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an agronomist. Explain only the supplied candidate crops using the supplied "
+                        "live soil/weather inputs. Do not invent measurements, guarantees, or pesticide dosages. "
+                        "Return JSON with a recommendations array containing one object per candidate, with "
+                        "rationale (string) and actions (array of 2-3 short strings)."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps({
+                        "location": request.location,
+                        "soil": {
+                            "nitrogen": request.nitrogen,
+                            "phosphorus": request.phosphorus,
+                            "potassium": request.potassium,
+                            "ph": request.ph,
+                            "source": request.source,
+                            "source_location": request.source_location,
+                        },
+                        "weather": {
+                            "temperature_c": request.temperature,
+                            "humidity_percent": request.humidity,
+                            "rainfall_mm": request.rainfall,
+                            "rainfall_period_days": request.rainfall_period_days,
+                        },
+                        "candidates": candidates,
+                    }),
+                },
+            ],
+        )
+    except GroqAPIError as exc:
+        raise HTTPException(status_code=502, detail="Groq could not generate crop agronomy reasoning.") from exc
+
+    try:
+        reasoning = json.loads(response.choices[0].message.content or "")
+        details = reasoning["recommendations"]
+        if not isinstance(details, list) or len(details) != len(candidates):
+            raise ValueError("Unexpected recommendation count.")
+        recommendations = []
+        for candidate, detail in zip(candidates, details):
+            rationale = detail.get("rationale")
+            actions = detail.get("actions")
+            if not isinstance(rationale, str) or not rationale.strip():
+                raise ValueError("Recommendation rationale is missing.")
+            if not isinstance(actions, list) or not all(isinstance(action, str) and action.strip() for action in actions):
+                raise ValueError("Recommendation actions are invalid.")
+            recommendations.append({
+                **candidate,
+                "rationale": rationale.strip(),
+                "actions": actions[:3],
+            })
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError, IndexError) as exc:
+        raise HTTPException(status_code=502, detail="Groq returned invalid crop recommendation reasoning.") from exc
+
+    try:
+        supabase_client.table("crop_recommendations").insert([
+            {
+                "crop_suggested": item["crop"],
+                "confidence": item["confidence"],
+                "rationale": item["rationale"],
+                "actions": item["actions"],
+            }
+            for item in recommendations
+        ]).execute()
+    except PostgrestAPIError as exc:
+        raise HTTPException(status_code=503, detail="Crop recommendations could not be saved to Supabase.") from exc
+
+    return {
+        "location": request.location,
+        "recommendations": recommendations,
+        "soil_source": request.source,
+        "soil_location": request.source_location,
+        "soil_sample_distance_km": request.sample_distance_km,
+        "rainfall_period_days": request.rainfall_period_days,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/climate-risk/predict")
+async def predict_climate_risk(request: ClimateRiskRequest):
+    if not request.location.strip():
+        raise HTTPException(status_code=422, detail="A live farm location is required.")
+    supabase_client = require_persistence()
+    bundle = load_model_bundle("climate")
+    feature_names = bundle.get("feature_names")
+    if feature_names != CLIMATE_FEATURE_NAMES:
+        raise HTTPException(status_code=503, detail="Climate model feature schema is incompatible with the API.")
+    vector = checked_feature_vector(request.weather_features, feature_names, "climate risk")
+    model = bundle["model"]
+    if not hasattr(model, "predict_proba"):
+        raise HTTPException(status_code=503, detail="Climate model does not provide calibrated risk probabilities.")
+    class_names = bundle.get("class_names") or [str(value).lower() for value in model.classes_]
+    class_names = [str(value).lower() for value in class_names]
+    if len(class_names) != len(model.classes_) or set(class_names) != {"low", "moderate", "high"}:
+        raise HTTPException(status_code=503, detail="Climate model class labels are invalid.")
+
+    probabilities = model.predict_proba(vector)[0]
+    risk_score = climate_risk_score(probabilities, class_names)
+    predicted_index = int(np.argmax(probabilities))
+    risk_tier = class_names[predicted_index]
+    drivers = climate_drivers(bundle, vector, risk_score, feature_names)
+    now = datetime.now(timezone.utc)
+    unavailable_advice = (
+        f"High weather-stress risk detected (score {round(risk_score, 2)}/100). "
+        "Mitigation advice could not be generated; check live weather guidance when the service is available."
+    )
+    try:
+        require_groq()
+        response = await groq_client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            temperature=0.2,
+            max_tokens=250,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Give concise, practical agricultural mitigation advice for the supplied forecast. "
+                        "This is a weather-stress proxy trained on threshold-derived labels, not a crop-loss "
+                        "prediction. Do not claim observed damage or certainty."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps({
+                        "location": request.location,
+                        "risk_tier": risk_tier,
+                        "risk_score": round(risk_score, 2),
+                        "weather_features": request.weather_features,
+                        "drivers": drivers,
+                    }),
+                },
+            ],
+        )
+        mitigation_advice = response.choices[0].message.content
+        if not mitigation_advice:
+            raise ValueError("Groq returned empty advice.")
+    except HTTPException:
+        if risk_tier == "high":
+            persist_high_risk_weather_alert(
+                supabase_client,
+                request.location,
+                risk_score,
+                drivers,
+                now,
+                unavailable_advice,
+            )
+        raise
+    except GroqAPIError as exc:
+        if risk_tier == "high":
+            persist_high_risk_weather_alert(
+                supabase_client,
+                request.location,
+                risk_score,
+                drivers,
+                now,
+                unavailable_advice,
+            )
+        raise HTTPException(status_code=502, detail="Groq could not generate climate mitigation advice.") from exc
+    except (ValueError, IndexError, AttributeError, TypeError) as exc:
+        if risk_tier == "high":
+            persist_high_risk_weather_alert(
+                supabase_client,
+                request.location,
+                risk_score,
+                drivers,
+                now,
+                unavailable_advice,
+            )
+        raise HTTPException(status_code=502, detail="Groq returned invalid climate mitigation advice.") from exc
+
+    assessment = {
+        "location_name": request.location,
+        "latitude": request.coordinates.lat,
+        "longitude": request.coordinates.lon,
+        "risk_score": round(risk_score, 2),
+        "risk_tier": risk_tier,
+        "weather_features": request.weather_features,
+        "feature_drivers": drivers,
+        "mitigation_advice": mitigation_advice.strip(),
+        "created_at": now.isoformat(),
+    }
+    if risk_tier == "high":
+        persist_high_risk_weather_alert(
+            supabase_client,
+            request.location,
+            risk_score,
+            drivers,
+            now,
+            mitigation_advice.strip(),
+        )
+    try:
+        supabase_client.table("climate_risk_assessments").insert(assessment).execute()
+    except PostgrestAPIError as exc:
+        raise HTTPException(status_code=503, detail="Climate prediction could not be saved to Supabase.") from exc
+
+    return {
+        "location": request.location,
+        "risk_score": round(risk_score, 2),
+        "risk_tier": risk_tier,
+        "riskScore": round(risk_score, 2),
+        "riskTier": risk_tier,
+        "drivers": drivers,
+        "mitigation_advice": mitigation_advice.strip(),
+        "mitigationAdvice": mitigation_advice.strip(),
+        "label_disclaimer": bundle.get(
+            "label_disclaimer",
+            "Weather-stress proxy trained on threshold-derived labels; it is not an observed crop-loss prediction.",
+        ),
+        "fetched_at": now.isoformat(),
+    }
 
 # Constants for AI
 GROQ_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]

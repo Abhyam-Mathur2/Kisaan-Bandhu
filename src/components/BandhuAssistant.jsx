@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { cn } from "../utils/cn";
 import { edgePost, edgePostForm } from "../utils/api";
+import { fetchLiveAdvisoryContext } from "../data/advisoryContext";
+import { useUserCoordinates } from "../hooks/useUserCoordinates";
 
 export default function BandhuAssistant({ isOpen, onClose }) {
   const [messages, setMessages] = useState([
@@ -25,6 +27,8 @@ export default function BandhuAssistant({ isOpen, onClose }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
+  const [contextError, setContextError] = useState(null);
+  const coordinates = useUserCoordinates();
   
   const scrollRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -44,10 +48,19 @@ export default function BandhuAssistant({ isOpen, onClose }) {
     setMessages(prev => [...prev, userMessage]);
     setInput("");
     setIsLoading(true);
+    setContextError(null);
 
     try {
+      let context;
+      try {
+        context = await fetchLiveAdvisoryContext(coordinates);
+      } catch (error) {
+        setContextError(`Live farm context is unavailable: ${error.message}`);
+      }
+
       const data = await edgePost("chat", {
-        messages: [...messages, userMessage].map(m => ({ role: m.role, content: m.content }))
+        messages: [...messages, userMessage].map(m => ({ role: m.role, content: m.content })),
+        context,
       });
 
       if (!data?.response || typeof data.response !== "string") {
@@ -161,6 +174,11 @@ export default function BandhuAssistant({ isOpen, onClose }) {
             ref={scrollRef}
             className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/50"
           >
+            {contextError ? (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                {contextError}
+              </p>
+            ) : null}
             {messages.map((msg, i) => (
               <div 
                 key={i} 

@@ -1,42 +1,68 @@
-import { STORAGE_KEYS } from "./storageKeys";
+import { edgeGet, getSupabaseConfig } from "../utils/api";
 
-const DEFAULT_ALERTS = [
-  {
-    id: "a1",
-    title: "Heavy Rain Watch",
-    message: "Drainage inspection recommended before tomorrow morning.",
-    severity: "high",
-    read: false,
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: "a2",
-    title: "Pest Activity Notice",
-    message: "Aphid activity rising in nearby districts. Start field checks.",
-    severity: "medium",
-    read: true,
-    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 5).toISOString(),
-  },
-];
+let supabaseClient;
 
-export function getStoredAlerts() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.alerts);
-    if (!raw) {
-      console.log("[Storage] No saved alerts, writing defaults");
-      localStorage.setItem(STORAGE_KEYS.alerts, JSON.stringify(DEFAULT_ALERTS));
-      return DEFAULT_ALERTS;
-    }
-    const parsed = JSON.parse(raw);
-    console.log("[Storage] Loaded alerts", parsed);
-    return Array.isArray(parsed) ? parsed : DEFAULT_ALERTS;
-  } catch (error) {
-    console.log("[Storage] Failed to load alerts, using defaults", { message: error.message });
-    return DEFAULT_ALERTS;
+async function getClient() {
+  if (!supabaseClient) {
+    const { url, anonKey } = getSupabaseConfig();
+    const { createClient } = await import("@supabase/supabase-js");
+    supabaseClient = createClient(url, anonKey);
   }
+  return supabaseClient;
 }
 
-export function saveAlerts(alerts) {
-  console.log("[Storage] Persisting alerts", alerts);
-  localStorage.setItem(STORAGE_KEYS.alerts, JSON.stringify(alerts));
+export async function fetchLocationAlerts(location) {
+  if (!location) {
+    throw new Error("A location is required to load weather alerts.");
+  }
+  const alerts = await edgeGet(`weather-alerts/${encodeURIComponent(location)}`);
+  if (!Array.isArray(alerts)) {
+    throw new Error("The weather-alerts service returned an invalid response.");
+  }
+  return alerts;
+}
+
+export async function subscribeToLocationAlerts(location, onAlerts, onError) {
+  if (!location) {
+    throw new Error("A location is required to subscribe to weather alerts.");
+  }
+
+  const client = await getClient();
+  let active = true;
+  const refresh = () => {
+    fetchLocationAlerts(location)
+      .then((alerts) => {
+        if (active) {
+          onAlerts(alerts);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          onError(error);
+        }
+      });
+  };
+  const channel = client
+    .channel(`weather-alerts:${location}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "weather_alerts",
+        filter: `location_name=eq.${location}`,
+      },
+      refresh
+    )
+    .subscribe((status, error) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        onError(error || new Error(`Supabase alert subscription ${status.toLowerCase()}.`));
+      }
+    });
+  refresh();
+
+  return () => {
+    active = false;
+    client.removeChannel(channel);
+  };
 }

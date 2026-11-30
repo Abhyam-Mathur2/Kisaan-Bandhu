@@ -21,9 +21,10 @@
 - Lucide React (Icons)
 - `@elevenlabs/react` (v1.0.0 WebRTC SDK)
 
-**Backend (Serverless Edge)**
-- **Supabase Edge Functions** (Deno + TypeScript)
-- Replaces traditional servers for zero-maintenance, globally distributed API routes.
+**Backend**
+- **FastAPI** serves trained crop-recommendation and climate-stress models.
+- **Supabase Edge Functions** handle chat, voice tokens, and location-filtered alerts.
+- **Supabase** persists crop recommendations, climate assessments, and high-risk alerts.
 
 **AI Integrations**
 - **ElevenLabs**: Conversational AI and voice synthesis.
@@ -35,8 +36,9 @@
 
 ### Prerequisites
 - Node.js 18+
+- Python 3.10+
 - [Supabase CLI](https://supabase.com/docs/guides/cli) installed (`npm install -g supabase`)
-- API Keys: Supabase, Groq, and ElevenLabs.
+- API access: Supabase, Groq, ElevenLabs, OpenWeather, and data.gov.in.
 
 ### 1. Clone & Install Dependencies
 ```bash
@@ -48,16 +50,45 @@ npm install
 ### 2. Environment Variables
 Create a `.env` file in the root directory based on `.env.example` (or configure via Vite):
 ```env
-# Vite Frontend Config
+# Supabase Edge Functions and FastAPI use separate base URLs.
+VITE_API_BASE_URL=https://<YOUR_PROJECT_ID>.supabase.co/functions/v1
+VITE_BACKEND_URL=http://localhost:8000
 VITE_ELEVENLABS_AGENT_ID=your_elevenlabs_agent_id
 VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+VITE_OPENWEATHER_BASE_URL=https://api.openweathermap.org
+VITE_OPENWEATHER_API_KEY=your_openweather_api_key
+VITE_DATA_GOV_BASE_URL=https://api.data.gov.in/resource
+VITE_DATA_GOV_SOIL_RESOURCE_ID=your_soil_resource_id
+VITE_DATA_GOV_API_KEY=your_data_gov_api_key
 
-# Supabase Edge Functions Base URL
-VITE_API_BASE_URL=https://<YOUR_PROJECT_ID>.supabase.co/functions/v1
+# Server-only secrets; never prefix these with VITE_.
+SUPABASE_URL=https://<YOUR_PROJECT_ID>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+GROQ_API_KEY=your_groq_api_key
+ELEVENLABS_API_KEY=your_elevenlabs_api_key
+ELEVENLABS_AGENT_ID=your_elevenlabs_agent_id
 ```
 
-### 3. Deploy Supabase Edge Functions
-The backend runs entirely on Supabase Edge Functions. Use the provided PowerShell script to deploy:
+The Vite variables are public in the browser bundle. Keep the Supabase service-role, Groq, and ElevenLabs keys on the server only.
+
+### 3. Install and Run the FastAPI Backend
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python evaluate_baselines.py
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+The training command downloads the crop dataset and NASA POWER historical weather observations, benchmarks the models, and writes the API artifacts to `backend/models/` plus metrics to `backend/evaluation_results.json`. It requires an internet connection and reports download or training errors instead of substituting sample data. To select a fixed weather period, pass `--start-date YYYY-MM-DD --end-date YYYY-MM-DD`.
+
+The crop model uses Mali, S. (2024), [Crop Recommendation dataset (v2)](https://doi.org/10.6084/m9.figshare.26308696.v2), licensed CC BY 4.0. Climate weather observations come from [NASA POWER](https://power.larc.nasa.gov/docs/services/api/temporal/daily/), also CC BY 4.0. Climate training labels are an explicitly disclosed weather-stress proxy generated from temperature change, precipitation, humidity, and wind thresholds; they are **not observed crop-loss or field-impact labels**, so the climate score is not a validated estimate of crop damage.
+
+Apply `backend/database/features_v2.sql` in the Supabase SQL editor before using the persisted alerts and climate-risk history.
+
+### 4. Deploy Supabase Edge Functions
+Use the provided PowerShell script to deploy:
 
 ```powershell
 # Logs in, sets secrets, and deploys all 8 edge functions
@@ -65,7 +96,7 @@ The backend runs entirely on Supabase Edge Functions. Use the provided PowerShel
 ```
 *(If you are on Linux/Mac, you can deploy them manually using `supabase functions deploy <name>`)*
 
-### 4. Run the Development Server
+### 5. Run the Development Server
 ```bash
 npm run dev
 ```
@@ -85,7 +116,7 @@ Kisaan-Bandhu/
 ├── supabase/
 │   ├── functions/        # Deno Edge Functions (chat, voice-token, profile, etc.)
 │   └── config.toml       # Supabase CLI configuration
-├── backend/              # Existing FastAPI backend (Kept for historical reference/fallback)
+├── backend/              # FastAPI ML API, model training, and evaluation
 ├── deploy-functions.ps1  # Deployment automation script
 └── index.html            # Vite entry point
 ```

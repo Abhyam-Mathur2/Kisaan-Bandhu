@@ -1,31 +1,21 @@
 import { useEffect, useState } from "react";
 
-const DEFAULT_COORDS = { lat: 30.9, lon: 75.85 };
-
 export function useUserCoordinates() {
-  const [coords, setCoords] = useState(DEFAULT_COORDS);
+  const [coords, setCoords] = useState({ lat: null, lon: null });
 
   useEffect(() => {
     if (!navigator.geolocation) {
-      console.log("[Geo] Geolocation API unavailable, using default coords", DEFAULT_COORDS);
       return;
     }
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const nextCoords = {
+        setCoords({
           lat: position.coords.latitude,
           lon: position.coords.longitude,
-        };
-        console.log("[Geo] Geolocation success", nextCoords);
-        setCoords(nextCoords);
-      },
-      (error) => {
-        console.log("[Geo] Geolocation failed, using default coords", {
-          code: error.code,
-          message: error.message,
         });
       },
+      () => setCoords({ lat: null, lon: null }),
       {
         enableHighAccuracy: true,
         timeout: 10000,

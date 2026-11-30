@@ -12,4 +12,5 @@ numpy
 pillow
 opencv-python
 scikit-learn
+joblib
 matplotlib
