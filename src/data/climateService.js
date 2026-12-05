@@ -27,5 +27,12 @@ export async function fetchClimateRiskAssessment({ lat, lon }, currentWeather = 
   ) {
     throw new Error("The climate risk service returned an invalid response.");
   }
-  return result;
+  return {
+    ...result,
+    riskProbabilities: result.risk_probabilities,
+    reliabilityTier: result.reliability_tier,
+    insufficientData: result.insufficient_data,
+    dataFreshness: result.data_freshness,
+    labelDisclaimer: result.label_disclaimer,
+  };
 }

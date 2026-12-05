@@ -25,6 +25,7 @@ from schemas import (
     SoilReport, Recommendation, Alert,
     ChatRequest, ChatMessage, CropRecommendationRequest, ClimateRiskRequest
 )
+from climate_reliability import assess_reliability
 
 # Load environment variables
 load_dotenv("../.env")
@@ -337,9 +338,22 @@ async def predict_climate_risk(request: ClimateRiskRequest):
     if feature_names != CLIMATE_FEATURE_NAMES:
         raise HTTPException(status_code=503, detail="Climate model feature schema is incompatible with the API.")
     vector = checked_feature_vector(request.weather_features, feature_names, "climate risk")
+    reliability = assess_reliability(
+        request.weather_features,
+        observed_at=(request.current_weather or {}).get("dt"),
+        feature_ranges=bundle.get("feature_ranges"),
+    )
+    if reliability["invalid_indicators"]:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Climate risk inputs are outside supported physical ranges.",
+                "invalid_features": reliability["invalid_indicators"],
+            },
+        )
     model = bundle["model"]
     if not hasattr(model, "predict_proba"):
-        raise HTTPException(status_code=503, detail="Climate model does not provide calibrated risk probabilities.")
+        raise HTTPException(status_code=503, detail="Climate model does not provide class probabilities.")
     class_names = bundle.get("class_names") or [str(value).lower() for value in model.classes_]
     class_names = [str(value).lower() for value in class_names]
     if len(class_names) != len(model.classes_) or set(class_names) != {"low", "moderate", "high"}:
@@ -351,73 +365,43 @@ async def predict_climate_risk(request: ClimateRiskRequest):
     risk_tier = class_names[predicted_index]
     drivers = climate_drivers(bundle, vector, risk_score, feature_names)
     now = datetime.now(timezone.utc)
-    unavailable_advice = (
-        f"High weather-stress risk detected (score {round(risk_score, 2)}/100). "
-        "Mitigation advice could not be generated; check live weather guidance when the service is available."
+    risk_probabilities = {
+        name: float(probabilities[index])
+        for index, name in enumerate(class_names)
+    }
+    contributing_factors = [
+        {
+            **driver,
+            "direction": (
+                "increases relative proxy risk"
+                if driver["contribution"] > 0
+                else "decreases relative proxy risk"
+                if driver["contribution"] < 0
+                else "no estimated change relative to reference"
+            ),
+        }
+        for driver in drivers
+    ]
+    explanation = {
+        "basis": "Random Forest probability changes against training-set median features.",
+        "factors": contributing_factors,
+        "limitations": [
+            "This is weather-stress proxy classification, not observed crop damage.",
+            "No crop, growth-stage, soil, satellite, or historical context was used.",
+        ],
+    }
+    factors_text = ", ".join(
+        f"{item['label']} {item['direction']}"
+        for item in contributing_factors[:2]
     )
-    try:
-        require_groq()
-        response = await groq_client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            temperature=0.2,
-            max_tokens=250,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Give concise, practical agricultural mitigation advice for the supplied forecast. "
-                        "This is a weather-stress proxy trained on threshold-derived labels, not a crop-loss "
-                        "prediction. Do not claim observed damage or certainty."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": json.dumps({
-                        "location": request.location,
-                        "risk_tier": risk_tier,
-                        "risk_score": round(risk_score, 2),
-                        "weather_features": request.weather_features,
-                        "drivers": drivers,
-                    }),
-                },
-            ],
-        )
-        mitigation_advice = response.choices[0].message.content
-        if not mitigation_advice:
-            raise ValueError("Groq returned empty advice.")
-    except HTTPException:
-        if risk_tier == "high":
-            persist_high_risk_weather_alert(
-                supabase_client,
-                request.location,
-                risk_score,
-                drivers,
-                now,
-                unavailable_advice,
-            )
-        raise
-    except GroqAPIError as exc:
-        if risk_tier == "high":
-            persist_high_risk_weather_alert(
-                supabase_client,
-                request.location,
-                risk_score,
-                drivers,
-                now,
-                unavailable_advice,
-            )
-        raise HTTPException(status_code=502, detail="Groq could not generate climate mitigation advice.") from exc
-    except (ValueError, IndexError, AttributeError, TypeError) as exc:
-        if risk_tier == "high":
-            persist_high_risk_weather_alert(
-                supabase_client,
-                request.location,
-                risk_score,
-                drivers,
-                now,
-                unavailable_advice,
-            )
-        raise HTTPException(status_code=502, detail="Groq returned invalid climate mitigation advice.") from exc
+    mitigation_advice = (
+        f"The weather-stress proxy class is {risk_tier} "
+        f"(model probability {risk_probabilities[risk_tier]:.0%}). "
+        f"Leading model factors: {factors_text or 'no dominant factor identified'}. "
+        "This is not a crop-damage estimate; check current official local advisories "
+        "before making farm-management decisions."
+    )
+    missing_input_indicators = reliability["missing_indicators"]
 
     assessment = {
         "location_name": request.location,
@@ -427,17 +411,17 @@ async def predict_climate_risk(request: ClimateRiskRequest):
         "risk_tier": risk_tier,
         "weather_features": request.weather_features,
         "feature_drivers": drivers,
-        "mitigation_advice": mitigation_advice.strip(),
+        "mitigation_advice": mitigation_advice,
         "created_at": now.isoformat(),
     }
-    if risk_tier == "high":
+    if risk_tier == "high" and not reliability["insufficient_data"]:
         persist_high_risk_weather_alert(
             supabase_client,
             request.location,
             risk_score,
             drivers,
             now,
-            mitigation_advice.strip(),
+            mitigation_advice,
         )
     try:
         supabase_client.table("climate_risk_assessments").insert(assessment).execute()
@@ -450,12 +434,30 @@ async def predict_climate_risk(request: ClimateRiskRequest):
         "risk_tier": risk_tier,
         "riskScore": round(risk_score, 2),
         "riskTier": risk_tier,
+        "risk_category": risk_tier,
+        "severity_level": risk_tier,
+        "risk_probabilities": risk_probabilities,
+        "prediction_target_type": "weather_stress_proxy",
+        "model_version": bundle.get("model_version", "legacy-unversioned"),
+        "prediction_timestamp": now.isoformat(),
         "drivers": drivers,
-        "mitigation_advice": mitigation_advice.strip(),
-        "mitigationAdvice": mitigation_advice.strip(),
+        "explanation": explanation,
+        "reliability": reliability,
+        "reliability_tier": reliability["tier"],
+        "data_completeness": reliability["data_completeness"],
+        "data_freshness": reliability["data_freshness"],
+        "missing_input_indicators": missing_input_indicators,
+        "prediction_confidence": reliability["prediction_confidence"],
+        "model_probability_confidence": float(np.max(probabilities)),
+        "insufficient_data": reliability["insufficient_data"],
+        "mitigation_advice": mitigation_advice,
+        "mitigationAdvice": mitigation_advice,
         "label_disclaimer": bundle.get(
             "label_disclaimer",
-            "Weather-stress proxy trained on threshold-derived labels; it is not an observed crop-loss prediction.",
+            bundle.get(
+                "label_description",
+                "Weather-stress proxy trained on threshold-derived labels; it is not an observed crop-loss prediction.",
+            ),
         ),
         "fetched_at": now.isoformat(),
     }

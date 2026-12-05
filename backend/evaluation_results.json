@@ -56,23 +56,749 @@
       "moderate": 8610,
       "high": 6886
     },
-    "held_out_locations": [
-      "Bihar",
-      "Punjab",
-      "Uttar Pradesh"
+    "evaluation": {
+      "temporal_holdout": {
+        "description": "Latest 20% of unique dates held out; five-day embargo prevents overlapping five-day feature windows at the boundary.",
+        "train_rows": 29140,
+        "test_rows": 7300,
+        "test_start": "2022-12-29",
+        "test_end": "2024-12-27",
+        "model_results": {
+          "threshold_baseline": {
+            "accuracy": 1.0,
+            "precision_macro": 1.0,
+            "recall_macro": 1.0,
+            "macro_f1": 1.0,
+            "per_class": {
+              "low": {
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "moderate": {
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "high": {
+                "precision": 1.0,
+                "recall": 1.0
+              }
+            },
+            "pr_auc_macro_ovr": 1.0,
+            "brier_score": 0.0,
+            "expected_calibration_error": 0.0
+          },
+          "logistic_regression": {
+            "uncalibrated": {
+              "accuracy": 0.8526027397260274,
+              "precision_macro": 0.8082794542765845,
+              "recall_macro": 0.840402358342732,
+              "macro_f1": 0.8219075668715933,
+              "per_class": {
+                "low": {
+                  "precision": 0.9640597317134902,
+                  "recall": 0.879473562687601
+                },
+                "moderate": {
+                  "precision": 0.6840796019900498,
+                  "recall": 0.7808063600227144
+                },
+                "high": {
+                  "precision": 0.7766990291262136,
+                  "recall": 0.8609271523178808
+                }
+              },
+              "pr_auc_macro_ovr": 0.8343418744136484,
+              "brier_score": 0.25212651973186695,
+              "expected_calibration_error": 0.06479750328582798
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.7746575342465754,
+                  "precision_macro": 0.7575029162430457,
+                  "recall_macro": 0.7014381003481823,
+                  "macro_f1": 0.6495535519843939,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.80526214710966,
+                      "recall": 0.9681366889863773
+                    },
+                    "moderate": {
+                      "precision": 0.787292817679558,
+                      "recall": 0.16183986371379896
+                    },
+                    "high": {
+                      "precision": 0.6799537839399191,
+                      "recall": 0.9743377483443708
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.8132897579805857,
+                  "brier_score": 0.30285588727496515,
+                  "expected_calibration_error": 0.11649943803305074
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.8189041095890411,
+                  "precision_macro": 0.7952839729160095,
+                  "recall_macro": 0.7661686496038419,
+                  "macro_f1": 0.7429607587998124,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.8628143837040116,
+                      "recall": 0.9584391595474486
+                    },
+                    "moderate": {
+                      "precision": 0.8371212121212122,
+                      "recall": 0.37649063032367974
+                    },
+                    "high": {
+                      "precision": 0.6859163229228049,
+                      "recall": 0.9635761589403974
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.8529869530804609,
+                  "brier_score": 0.2553081492066553,
+                  "expected_calibration_error": 0.1174466455709334
+                }
+              }
+            }
+          },
+          "decision_tree": {
+            "uncalibrated": {
+              "accuracy": 0.999041095890411,
+              "precision_macro": 0.9987264692368464,
+              "recall_macro": 0.9988129872102073,
+              "macro_f1": 0.9987696444013526,
+              "per_class": {
+                "low": {
+                  "precision": 0.9995382128838606,
+                  "recall": 0.9995382128838606
+                },
+                "moderate": {
+                  "precision": 0.9982954545454545,
+                  "recall": 0.9977285633162976
+                },
+                "high": {
+                  "precision": 0.9983457402812241,
+                  "recall": 0.9991721854304636
+                }
+              },
+              "pr_auc_macro_ovr": 0.997860909295154,
+              "brier_score": 0.0019178082191780822,
+              "expected_calibration_error": 0.0009589041095889872
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.999041095890411,
+                  "precision_macro": 0.9987264692368464,
+                  "recall_macro": 0.9988129872102073,
+                  "macro_f1": 0.9987696444013526,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9995382128838606,
+                      "recall": 0.9995382128838606
+                    },
+                    "moderate": {
+                      "precision": 0.9982954545454545,
+                      "recall": 0.9977285633162976
+                    },
+                    "high": {
+                      "precision": 0.9983457402812241,
+                      "recall": 0.9991721854304636
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9988599412789344,
+                  "brier_score": 0.0016742994514748247,
+                  "expected_calibration_error": 0.0008277678940591093
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.999041095890411,
+                  "precision_macro": 0.9987264692368464,
+                  "recall_macro": 0.9988129872102073,
+                  "macro_f1": 0.9987696444013526,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9995382128838606,
+                      "recall": 0.9995382128838606
+                    },
+                    "moderate": {
+                      "precision": 0.9982954545454545,
+                      "recall": 0.9977285633162976
+                    },
+                    "high": {
+                      "precision": 0.9983457402812241,
+                      "recall": 0.9991721854304636
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9988028260889639,
+                  "brier_score": 0.0016737130087393088,
+                  "expected_calibration_error": 0.0005147137199717173
+                }
+              }
+            }
+          },
+          "random_forest": {
+            "uncalibrated": {
+              "accuracy": 0.999041095890411,
+              "precision_macro": 0.9986135457963882,
+              "recall_macro": 0.9983283880696926,
+              "macro_f1": 0.9984707074527609,
+              "per_class": {
+                "low": {
+                  "precision": 0.9997691597414589,
+                  "recall": 1.0
+                },
+                "moderate": {
+                  "precision": 0.9977298524404086,
+                  "recall": 0.9982964224872232
+                },
+                "high": {
+                  "precision": 0.9983416252072969,
+                  "recall": 0.9966887417218543
+                }
+              },
+              "pr_auc_macro_ovr": 0.9999895475271735,
+              "brier_score": 0.0020510380517503803,
+              "expected_calibration_error": 0.004926027397260304
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.999041095890411,
+                  "precision_macro": 0.9986135457963882,
+                  "recall_macro": 0.9983283880696926,
+                  "macro_f1": 0.9984707074527609,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9997691597414589,
+                      "recall": 1.0
+                    },
+                    "moderate": {
+                      "precision": 0.9977298524404086,
+                      "recall": 0.9982964224872232
+                    },
+                    "high": {
+                      "precision": 0.9983416252072969,
+                      "recall": 0.9966887417218543
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9999753406030795,
+                  "brier_score": 0.0018767511451492757,
+                  "expected_calibration_error": 0.00014886481807351907
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9989041095890411,
+                  "precision_macro": 0.9984248855922835,
+                  "recall_macro": 0.9982514235503359,
+                  "macro_f1": 0.9983378192131961,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9997691064419303,
+                      "recall": 0.9997691064419303
+                    },
+                    "moderate": {
+                      "precision": 0.9971639251276234,
+                      "recall": 0.9982964224872232
+                    },
+                    "high": {
+                      "precision": 0.9983416252072969,
+                      "recall": 0.9966887417218543
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9997075628834922,
+                  "brier_score": 0.001923462475221566,
+                  "expected_calibration_error": 0.0008577150987838494
+                }
+              }
+            }
+          },
+          "gradient_boosting": {
+            "uncalibrated": {
+              "accuracy": 0.9994520547945206,
+              "precision_macro": 0.9991821317301307,
+              "recall_macro": 0.999156202639229,
+              "macro_f1": 0.999168998267265,
+              "per_class": {
+                "low": {
+                  "precision": 0.9997691597414589,
+                  "recall": 1.0
+                },
+                "moderate": {
+                  "precision": 0.9994314951677089,
+                  "recall": 0.9982964224872232
+                },
+                "high": {
+                  "precision": 0.9983457402812241,
+                  "recall": 0.9991721854304636
+                }
+              },
+              "pr_auc_macro_ovr": 0.9988317252086366,
+              "brier_score": 0.0010835199096444425,
+              "expected_calibration_error": 0.0012316526724856832
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9991780821917808,
+                  "precision_macro": 0.9988032999300268,
+                  "recall_macro": 0.9988032999300268,
+                  "macro_f1": 0.9988032999300268,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9997691064419303,
+                      "recall": 0.9997691064419303
+                    },
+                    "moderate": {
+                      "precision": 0.9982964224872232,
+                      "recall": 0.9982964224872232
+                    },
+                    "high": {
+                      "precision": 0.9983443708609272,
+                      "recall": 0.9983443708609272
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9992276493894102,
+                  "brier_score": 0.004674330860271879,
+                  "expected_calibration_error": 0.012446697234548117
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9991780821917808,
+                  "precision_macro": 0.9988032999300268,
+                  "recall_macro": 0.9988032999300268,
+                  "macro_f1": 0.9988032999300268,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9997691064419303,
+                      "recall": 0.9997691064419303
+                    },
+                    "moderate": {
+                      "precision": 0.9982964224872232,
+                      "recall": 0.9982964224872232
+                    },
+                    "high": {
+                      "precision": 0.9983443708609272,
+                      "recall": 0.9983443708609272
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.999405516004518,
+                  "brier_score": 0.002609526617295147,
+                  "expected_calibration_error": 0.005850307795652468
+                }
+              }
+            }
+          }
+        }
+      },
+      "location_grouped_holdout": {
+        "description": "25% of locations held out with GroupShuffleSplit; no location appears in both partitions.",
+        "train_rows": 25543,
+        "test_rows": 10947,
+        "held_out_locations": [
+          "Bihar",
+          "Punjab",
+          "Uttar Pradesh"
+        ],
+        "model_results": {
+          "threshold_baseline": {
+            "accuracy": 1.0,
+            "precision_macro": 1.0,
+            "recall_macro": 1.0,
+            "macro_f1": 1.0,
+            "per_class": {
+              "low": {
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "moderate": {
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "high": {
+                "precision": 1.0,
+                "recall": 1.0
+              }
+            },
+            "pr_auc_macro_ovr": 1.0,
+            "brier_score": 0.0,
+            "expected_calibration_error": 0.0
+          },
+          "logistic_regression": {
+            "uncalibrated": {
+              "accuracy": 0.7816753448433361,
+              "precision_macro": 0.7578781819012267,
+              "recall_macro": 0.7886642796808845,
+              "macro_f1": 0.7642234661243353,
+              "per_class": {
+                "low": {
+                  "precision": 0.9484987946526408,
+                  "recall": 0.7974940114243597
+                },
+                "moderate": {
+                  "precision": 0.6670967741935484,
+                  "recall": 0.6562995874325611
+                },
+                "high": {
+                  "precision": 0.6580389768574909,
+                  "recall": 0.9121992401857324
+                }
+              },
+              "pr_auc_macro_ovr": 0.7807677250459584,
+              "brier_score": 0.3501642955992688,
+              "expected_calibration_error": 0.07907166669099769
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.7022928656252855,
+                  "precision_macro": 0.7184583433489061,
+                  "recall_macro": 0.6736761889599502,
+                  "macro_f1": 0.5921569498391929,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.7714949651432997,
+                      "recall": 0.9176340519624102
+                    },
+                    "moderate": {
+                      "precision": 0.8046709129511678,
+                      "recall": 0.12027927642018407
+                    },
+                    "high": {
+                      "precision": 0.5792091519522506,
+                      "recall": 0.9831152384972562
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.7695148497220096,
+                  "brier_score": 0.3899641700408197,
+                  "expected_calibration_error": 0.09170480501536127
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.7253128711062391,
+                  "precision_macro": 0.7369565971408135,
+                  "recall_macro": 0.7011604432064941,
+                  "macro_f1": 0.6420243803261773,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.8045528455284553,
+                      "recall": 0.9117376082550211
+                    },
+                    "moderate": {
+                      "precision": 0.8242424242424242,
+                      "recall": 0.21580450650587116
+                    },
+                    "high": {
+                      "precision": 0.5820745216515609,
+                      "recall": 0.9759392148585901
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.8089102056911411,
+                  "brier_score": 0.35914406310702357,
+                  "expected_calibration_error": 0.08053673712590798
+                }
+              }
+            }
+          },
+          "decision_tree": {
+            "uncalibrated": {
+              "accuracy": 0.9989038092628117,
+              "precision_macro": 0.9987499529290823,
+              "recall_macro": 0.9985304881992,
+              "macro_f1": 0.9986397125765917,
+              "per_class": {
+                "low": {
+                  "precision": 0.9996315401621223,
+                  "recall": 0.9998157361341441
+                },
+                "moderate": {
+                  "precision": 0.9974643423137877,
+                  "recall": 0.998730561726436
+                },
+                "high": {
+                  "precision": 0.9991539763113367,
+                  "recall": 0.9970451667370198
+                }
+              },
+              "pr_auc_macro_ovr": 0.997647766911907,
+              "brier_score": 0.0021923814743765417,
+              "expected_calibration_error": 0.0010961907371882518
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9989038092628117,
+                  "precision_macro": 0.9987499529290823,
+                  "recall_macro": 0.9985304881992,
+                  "macro_f1": 0.9986397125765917,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9996315401621223,
+                      "recall": 0.9998157361341441
+                    },
+                    "moderate": {
+                      "precision": 0.9974643423137877,
+                      "recall": 0.998730561726436
+                    },
+                    "high": {
+                      "precision": 0.9991539763113367,
+                      "recall": 0.9970451667370198
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9983206207728593,
+                  "brier_score": 0.0024993660888450093,
+                  "expected_calibration_error": 0.0017475127550837706
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9989038092628117,
+                  "precision_macro": 0.9987499529290823,
+                  "recall_macro": 0.9985304881992,
+                  "macro_f1": 0.9986397125765917,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9996315401621223,
+                      "recall": 0.9998157361341441
+                    },
+                    "moderate": {
+                      "precision": 0.9974643423137877,
+                      "recall": 0.998730561726436
+                    },
+                    "high": {
+                      "precision": 0.9991539763113367,
+                      "recall": 0.9970451667370198
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9983205549565684,
+                  "brier_score": 0.0024982236748509684,
+                  "expected_calibration_error": 0.0013472496588437318
+                }
+              }
+            }
+          },
+          "random_forest": {
+            "uncalibrated": {
+              "accuracy": 0.9989038092628117,
+              "precision_macro": 0.9986626865202436,
+              "recall_macro": 0.9985399336103192,
+              "macro_f1": 0.9986002291886714,
+              "per_class": {
+                "low": {
+                  "precision": 1.0,
+                  "recall": 0.9996314722682882
+                },
+                "moderate": {
+                  "precision": 0.9968344412788858,
+                  "recall": 0.9993652808632181
+                },
+                "high": {
+                  "precision": 0.9991536182818451,
+                  "recall": 0.9966230476994512
+                }
+              },
+              "pr_auc_macro_ovr": 0.9995017777654347,
+              "brier_score": 0.004233705835185692,
+              "expected_calibration_error": 0.01130659845924301
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9987211108066136,
+                  "precision_macro": 0.9984524504259108,
+                  "recall_macro": 0.9984170910330818,
+                  "macro_f1": 0.9984333558654478,
+                  "per_class": {
+                    "low": {
+                      "precision": 1.0,
+                      "recall": 0.9992629445365764
+                    },
+                    "moderate": {
+                      "precision": 0.9962037329958874,
+                      "recall": 0.9993652808632181
+                    },
+                    "high": {
+                      "precision": 0.9991536182818451,
+                      "recall": 0.9966230476994512
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9996817299713602,
+                  "brier_score": 0.0028823830615891427,
+                  "expected_calibration_error": 0.0020741294524417517
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9987211108066136,
+                  "precision_macro": 0.9984523309816944,
+                  "recall_macro": 0.9983378059758442,
+                  "macro_f1": 0.998393480162432,
+                  "per_class": {
+                    "low": {
+                      "precision": 1.0,
+                      "recall": 0.9994472084024323
+                    },
+                    "moderate": {
+                      "precision": 0.9962037329958874,
+                      "recall": 0.9993652808632181
+                    },
+                    "high": {
+                      "precision": 0.9991532599491956,
+                      "recall": 0.9962009286618827
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9990591384276297,
+                  "brier_score": 0.002744575340183847,
+                  "expected_calibration_error": 0.0018569895402031395
+                }
+              }
+            }
+          },
+          "gradient_boosting": {
+            "uncalibrated": {
+              "accuracy": 0.9990865077190098,
+              "precision_macro": 0.9989610793717562,
+              "recall_macro": 0.9986976960106156,
+              "macro_f1": 0.9988289297260274,
+              "per_class": {
+                "low": {
+                  "precision": 0.999631608030945,
+                  "recall": 1.0
+                },
+                "moderate": {
+                  "precision": 0.9980976537729866,
+                  "recall": 0.999047921294827
+                },
+                "high": {
+                  "precision": 0.9991539763113367,
+                  "recall": 0.9970451667370198
+                }
+              },
+              "pr_auc_macro_ovr": 0.9990887133407659,
+              "brier_score": 0.0018502864422549592,
+              "expected_calibration_error": 0.0010802963945362773
+            },
+            "calibration": {
+              "sigmoid": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9987211108066136,
+                  "precision_macro": 0.9984956158435615,
+                  "recall_macro": 0.998293440741666,
+                  "macro_f1": 0.9983932628085128,
+                  "per_class": {
+                    "low": {
+                      "precision": 0.9998157021747144,
+                      "recall": 0.9996314722682882
+                    },
+                    "moderate": {
+                      "precision": 0.9965178854067743,
+                      "recall": 0.999047921294827
+                    },
+                    "high": {
+                      "precision": 0.9991532599491956,
+                      "recall": 0.9962009286618827
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9989644117646869,
+                  "brier_score": 0.008739492062068784,
+                  "expected_calibration_error": 0.018535864090272886
+                }
+              },
+              "isotonic": {
+                "status": "evaluated",
+                "metrics": {
+                  "accuracy": 0.9987211108066136,
+                  "precision_macro": 0.9984524504259108,
+                  "recall_macro": 0.9984170910330818,
+                  "macro_f1": 0.9984333558654478,
+                  "per_class": {
+                    "low": {
+                      "precision": 1.0,
+                      "recall": 0.9992629445365764
+                    },
+                    "moderate": {
+                      "precision": 0.9962037329958874,
+                      "recall": 0.9993652808632181
+                    },
+                    "high": {
+                      "precision": 0.9991536182818451,
+                      "recall": 0.9966230476994512
+                    }
+                  },
+                  "pr_auc_macro_ovr": 0.9982200155568446,
+                  "brier_score": 0.0064322920080314,
+                  "expected_calibration_error": 0.009721567163545794
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "experiment": {
+    "version": "climate-proxy-evaluation-v2",
+    "random_seed": 42,
+    "scikit_learn_version": "1.8.0",
+    "prediction_target": "weather_stress_proxy",
+    "not_evaluated": [
+      "historical agricultural impact prediction",
+      "future agricultural risk forecasting"
     ],
-    "metrics": {
-      "threshold_baseline": {
-        "precision_macro": 1.0,
-        "recall_macro": 1.0,
-        "macro_f1": 1.0,
-        "brier_score": 0.0
+    "label_caveat": "Proxy labels are deterministic functions of the same weather features. Classifier scores measure reproduction of that proxy rule, not crop damage prediction or independent forecast skill.",
+    "leakage_controls": [
+      "All model fitting and calibration use training partitions only.",
+      "Temporal test period is the latest 20% of dates.",
+      "Five-day temporal embargo prevents overlapping feature windows at the split.",
+      "Location holdout groups all observations from a site into one partition."
+    ],
+    "model_configurations": {
+      "logistic_regression": {
+        "class_weight": "balanced",
+        "max_iter": 2000,
+        "standard_scaler": "training-fold-only pipeline"
+      },
+      "decision_tree": {
+        "class_weight": "balanced",
+        "random_state": 42
       },
       "random_forest": {
-        "precision_macro": 0.9986626865202436,
-        "recall_macro": 0.9985399336103192,
-        "macro_f1": 0.9986002291886714,
-        "brier_score": 0.004233705835185692
+        "n_estimators": 300,
+        "class_weight": "balanced_subsample",
+        "random_state": 42
+      },
+      "gradient_boosting": {
+        "random_state": 42
+      },
+      "calibration": {
+        "methods": [
+          "sigmoid",
+          "isotonic"
+        ],
+        "folds": 3,
+        "grouping": "location; training partition only"
       }
     }
   }

@@ -23,7 +23,7 @@ export function ClimatePage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-black text-emerald-950">Climate Risk</h2>
-          <p className="text-sm text-emerald-900/70">Live forecast assessed by the climate stress model.</p>
+          <p className="text-sm text-emerald-900/70">Weather-stress proxy assessment from live weather inputs.</p>
         </div>
         <Button variant="secondary" size="sm" onClick={retry}>
           <RefreshCw size={16} />
@@ -39,8 +39,19 @@ export function ClimatePage() {
           <Card className="bg-white border border-emerald-100 p-6 sm:p-8" hover={false}>
             <div className="mb-5 flex flex-wrap items-center gap-2">
               <RiskBadge level={data.riskTier} />
-              <Badge label="Live ML prediction" tone="emerald" />
+              <Badge label="Weather-stress proxy" tone="emerald" />
+              <Badge
+                label={`Reliability: ${data.reliabilityTier || "unknown"}`}
+                tone={data.insufficient_data ? "amber" : "emerald"}
+              />
             </div>
+
+            {data.insufficient_data ? (
+              <p className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                Data is stale or incomplete. Treat this result as insufficient for
+                farm-management decisions.
+              </p>
+            ) : null}
 
             <div className="mb-5 flex items-start gap-3 rounded-2xl bg-slate-50 p-4">
               <AlertTriangle className="mt-0.5 text-amber-600" size={20} />
@@ -55,6 +66,19 @@ export function ClimatePage() {
               <p className="text-3xl font-black text-emerald-900">{Math.round(data.riskScore)}/100</p>
             </div>
 
+            {data.riskProbabilities ? (
+              <div className="mb-5 grid grid-cols-3 gap-2">
+                {Object.entries(data.riskProbabilities).map(([category, probability]) => (
+                  <div key={category} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                    <p className="text-xs font-semibold uppercase text-slate-500">{category}</p>
+                    <p className="mt-1 text-lg font-bold text-slate-800">
+                      {Math.round(probability * 100)}%
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
             <ul className="space-y-2">
               {data.drivers.map((driver) => (
                 <li key={driver.feature} className="rounded-xl border border-emerald-100 px-3 py-2 text-sm text-slate-700">
@@ -63,7 +87,9 @@ export function ClimatePage() {
                 </li>
               ))}
             </ul>
-            <p className="mt-4 text-xs text-slate-500">{data.labelDisclaimer}</p>
+            <p className="mt-4 text-xs text-slate-500">
+              {data.labelDisclaimer} Data freshness: {data.dataFreshness?.status || "unknown"}.
+            </p>
           </Card>
         </motion.div>
       ) : null}
@@ -113,6 +139,7 @@ function RiskBadge({ level }) {
 function Badge({ label, tone }) {
   const toneMap = {
     emerald: "bg-emerald-100 text-emerald-800",
+    amber: "bg-amber-100 text-amber-800",
   };
   return <span className={`rounded-full px-3 py-1 text-xs font-bold ${toneMap[tone]}`}>{label}</span>;
 }

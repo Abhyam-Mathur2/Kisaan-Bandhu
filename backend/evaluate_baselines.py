@@ -7,14 +7,25 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import joblib
 import numpy as np
+import sklearn
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
-from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
-from sklearn.model_selection import GroupShuffleSplit, train_test_split
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    f1_score,
+    precision_score,
+    recall_score,
+)
+from sklearn.model_selection import GroupKFold, GroupShuffleSplit, train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 
@@ -59,6 +70,8 @@ INDIAN_AGRICULTURAL_LOCATIONS = [
 CLIMATE_LABELS = ["low", "moderate", "high"]
 USER_AGENT = "KisaanBandhuModelTraining/1.0"
 LOGGER = logging.getLogger("evaluate_baselines")
+RANDOM_SEED = 42
+EXPERIMENT_VERSION = "climate-proxy-evaluation-v2"
 
 
 def fetch_json(url):
@@ -258,7 +271,41 @@ def climate_probabilities(predictions, all_classes):
 
 
 def climate_metrics(predictions, probabilities, labels, all_classes):
+    one_hot = np.eye(len(all_classes))[
+        [all_classes.index(label) for label in labels]
+    ]
+    confidence = np.max(probabilities, axis=1)
+    correct = np.asarray(predictions) == np.asarray(labels)
+    calibration_error = 0.0
+    for lower in np.linspace(0.0, 1.0, 11)[:-1]:
+        upper = lower + 0.1
+        mask = (
+            (confidence >= lower)
+            & (confidence < upper if upper < 1.0 else confidence <= upper)
+        )
+        if np.any(mask):
+            calibration_error += (
+                np.mean(mask)
+                * abs(float(np.mean(correct[mask])) - float(np.mean(confidence[mask])))
+            )
+    per_class = {}
+    for index, label in enumerate(all_classes):
+        per_class[label] = {
+            "precision": float(
+                precision_score(labels, predictions, labels=[label], average="macro", zero_division=0)
+            ),
+            "recall": float(
+                recall_score(labels, predictions, labels=[label], average="macro", zero_division=0)
+            ),
+        }
+    try:
+        pr_auc_macro = float(
+            average_precision_score(one_hot, probabilities, average="macro")
+        )
+    except ValueError:
+        pr_auc_macro = None
     return {
+        "accuracy": float(accuracy_score(labels, predictions)),
         "precision_macro": float(
             precision_score(labels, predictions, labels=all_classes, average="macro", zero_division=0)
         ),
@@ -268,16 +315,12 @@ def climate_metrics(predictions, probabilities, labels, all_classes):
         "macro_f1": float(
             f1_score(labels, predictions, labels=all_classes, average="macro", zero_division=0)
         ),
+        "per_class": per_class,
+        "pr_auc_macro_ovr": pr_auc_macro,
         "brier_score": float(
-            np.mean(
-                np.sum(
-                    (np.eye(len(all_classes))[[
-                        all_classes.index(label) for label in labels
-                    ]] - probabilities) ** 2,
-                    axis=1,
-                )
-            )
+            np.mean(np.sum((one_hot - probabilities) ** 2, axis=1))
         ),
+        "expected_calibration_error": float(calibration_error),
     }
 
 
@@ -330,6 +373,7 @@ def train_climate_model(start_date, end_date):
     )
     labels = np.asarray([row["label"] for row in rows])
     groups = np.asarray([row["location"] for row in rows])
+    dates = np.asarray([date.fromisoformat(row["date"]) for row in rows])
     present_classes = set(labels)
     if present_classes != set(CLIMATE_LABELS):
         raise RuntimeError(
@@ -337,55 +381,165 @@ def train_climate_model(start_date, end_date):
             f"{sorted(present_classes)}. The model requires low, moderate, and high examples."
         )
 
-    splitter = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
-    train_indices, test_indices = next(splitter.split(features, labels, groups))
-    train_y = labels[train_indices]
-    if set(train_y) != set(CLIMATE_LABELS):
-        raise RuntimeError(
-            "The location-held-out climate split does not include every risk class in "
-            "training data; extend the training date range or add representative sites."
-        )
-    train_x = features[train_indices]
-    test_x = features[test_indices]
-    test_y = labels[test_indices]
-
-    benchmark_model = RandomForestClassifier(
-        n_estimators=300,
-        class_weight="balanced_subsample",
-        n_jobs=-1,
-        random_state=42,
+    latest_date = max(dates)
+    temporal_test_start = sorted(set(dates))[int(len(set(dates)) * 0.8)]
+    temporal_train_end = temporal_test_start - timedelta(days=5)
+    temporal_train = np.flatnonzero(dates < temporal_train_end)
+    temporal_test = np.flatnonzero(dates >= temporal_test_start)
+    splitter = GroupShuffleSplit(
+        n_splits=1, test_size=0.25, random_state=RANDOM_SEED
     )
-    LOGGER.info("Benchmarking climate proxy Random Forest")
-    benchmark_model.fit(train_x, train_y)
-    model_predictions = benchmark_model.predict(test_x)
-    model_probabilities = class_probabilities(
-        benchmark_model, test_x, CLIMATE_LABELS
+    location_train, location_test = next(
+        splitter.split(features, labels, groups)
     )
-    baseline_predictions = climate_baseline_predictions(test_x)
-    baseline_probabilities = climate_probabilities(
-        baseline_predictions, CLIMATE_LABELS
-    )
-    metrics = {
-        "threshold_baseline": climate_metrics(
-            baseline_predictions,
-            baseline_probabilities,
-            test_y,
-            CLIMATE_LABELS,
-        ),
-        "random_forest": climate_metrics(
-            model_predictions,
-            model_probabilities,
-            test_y,
-            CLIMATE_LABELS,
-        ),
+    splits = {
+        "temporal_holdout": {
+            "train": temporal_train,
+            "test": temporal_test,
+            "description": (
+                "Latest 20% of unique dates held out; five-day embargo prevents "
+                "overlapping five-day feature windows at the boundary."
+            ),
+            "test_start": temporal_test_start.isoformat(),
+            "test_end": latest_date.isoformat(),
+        },
+        "location_grouped_holdout": {
+            "train": location_train,
+            "test": location_test,
+            "description": (
+                "25% of locations held out with GroupShuffleSplit; no location "
+                "appears in both partitions."
+            ),
+            "held_out_locations": sorted(set(groups[location_test])),
+        },
     }
 
-    final_model = RandomForestClassifier(
-        n_estimators=300,
-        class_weight="balanced_subsample",
-        n_jobs=-1,
-        random_state=42,
-    ).fit(features, labels)
+    def candidate_models():
+        return {
+            "logistic_regression": make_pipeline(
+                StandardScaler(),
+                LogisticRegression(
+                    max_iter=2000,
+                    class_weight="balanced",
+                    random_state=RANDOM_SEED,
+                ),
+            ),
+            "decision_tree": DecisionTreeClassifier(
+                class_weight="balanced", random_state=RANDOM_SEED
+            ),
+            "random_forest": RandomForestClassifier(
+                n_estimators=300,
+                class_weight="balanced_subsample",
+                n_jobs=-1,
+                random_state=RANDOM_SEED,
+            ),
+            "gradient_boosting": GradientBoostingClassifier(
+                random_state=RANDOM_SEED
+            ),
+        }
+
+    results = {}
+    for split_name, split in splits.items():
+        train_indices = split["train"]
+        test_indices = split["test"]
+        train_x, train_y = features[train_indices], labels[train_indices]
+        test_x, test_y = features[test_indices], labels[test_indices]
+        train_groups = groups[train_indices]
+        if set(train_y) != set(CLIMATE_LABELS):
+            raise RuntimeError(
+                f"{split_name} training partition does not contain every class."
+            )
+        if not len(test_indices):
+            raise RuntimeError(f"{split_name} produced an empty test partition.")
+
+        model_results = {
+            "threshold_baseline": climate_metrics(
+                climate_baseline_predictions(test_x),
+                climate_probabilities(
+                    climate_baseline_predictions(test_x), CLIMATE_LABELS
+                ),
+                test_y,
+                CLIMATE_LABELS,
+            )
+        }
+        for model_name, estimator in candidate_models().items():
+            LOGGER.info("Evaluating %s on %s", model_name, split_name)
+            estimator.fit(train_x, train_y)
+            predictions = estimator.predict(test_x)
+            probabilities = class_probabilities(
+                estimator, test_x, CLIMATE_LABELS
+            )
+            model_results[model_name] = {
+                "uncalibrated": climate_metrics(
+                    predictions, probabilities, test_y, CLIMATE_LABELS
+                ),
+                "calibration": {},
+            }
+
+            group_count = len(set(train_groups))
+            if group_count < 3:
+                LOGGER.warning(
+                    "Skipping grouped calibration for %s/%s: fewer than 3 training locations",
+                    split_name,
+                    model_name,
+                )
+                continue
+            cv_splits = list(
+                GroupKFold(n_splits=3).split(train_x, train_y, train_groups)
+            )
+            for method in ("sigmoid", "isotonic"):
+                calibrated = CalibratedClassifierCV(
+                    estimator=candidate_models()[model_name],
+                    method=method,
+                    cv=cv_splits,
+                )
+                try:
+                    calibrated.fit(train_x, train_y)
+                    calibrated_probabilities = class_probabilities(
+                        calibrated, test_x, CLIMATE_LABELS
+                    )
+                except ValueError as exc:
+                    LOGGER.warning(
+                        "Could not fit %s calibration for %s/%s: %s",
+                        method,
+                        split_name,
+                        model_name,
+                        exc,
+                    )
+                    model_results[model_name]["calibration"][method] = {
+                        "status": "unavailable",
+                        "reason": str(exc),
+                    }
+                    continue
+                model_results[model_name]["calibration"][method] = {
+                    "status": "evaluated",
+                    "metrics": climate_metrics(
+                        calibrated.predict(test_x),
+                        calibrated_probabilities,
+                        test_y,
+                        CLIMATE_LABELS,
+                    ),
+                }
+        results[split_name] = {
+            "description": split["description"],
+            "train_rows": int(len(train_indices)),
+            "test_rows": int(len(test_indices)),
+            **{
+                key: value
+                for key, value in split.items()
+                if key not in {"train", "test", "description"}
+            },
+            "model_results": model_results,
+        }
+
+    final_model = candidate_models()["random_forest"].fit(features, labels)
+    feature_ranges = {}
+    for index, name in enumerate(CLIMATE_FEATURES):
+        lower, upper = np.quantile(features[:, index], [0.01, 0.99])
+        feature_ranges[name] = {
+            "lower": float(lower),
+            "upper": float(upper),
+        }
     return {
         "artifact": {
             "model": final_model,
@@ -394,18 +548,22 @@ def train_climate_model(start_date, end_date):
             "feature_reference": dict(
                 zip(CLIMATE_FEATURES, np.median(features, axis=0).tolist())
             ),
+            "feature_ranges": feature_ranges,
+            "model_version": (
+                f"{EXPERIMENT_VERSION}-{start_date:%Y%m%d}-{end_date:%Y%m%d}"
+            ),
+            "prediction_target": "weather_stress_proxy",
             "training_source": NASA_POWER_CITATION,
             "label_description": (
                 "Weather-stress proxy labels derived from disclosed temperature, "
                 "rainfall, humidity, and wind thresholds; not observed crop-loss labels."
             ),
         },
-        "metrics": metrics,
+        "evaluation": results,
         "row_count": len(rows),
         "class_counts": {
             label: int(np.sum(labels == label)) for label in CLIMATE_LABELS
         },
-        "held_out_locations": sorted(set(groups[test_indices])),
     }
 
 
@@ -423,6 +581,11 @@ def main():
             "the Random Forest artifacts used by the FastAPI endpoints."
         )
     )
+    parser.add_argument(
+        "--climate-only",
+        action="store_true",
+        help="Evaluate and train only the climate proxy, leaving the crop model unchanged.",
+    )
     parser.add_argument("--start-date", type=parse_date, default=date(2015, 1, 1))
     parser.add_argument(
         "--end-date",
@@ -434,20 +597,71 @@ def main():
         parser.error("--start-date must be earlier than --end-date.")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    crop = train_crop_models()
+    previous_results = {}
+    if args.climate_only and RESULTS_PATH.is_file():
+        previous_results = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
+    crop = None if args.climate_only else train_crop_models()
     climate = train_climate_model(args.start_date, args.end_date)
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(crop["artifact"], MODEL_DIR / "crop_recommendation.joblib", compress=3)
+    if crop is not None:
+        joblib.dump(crop["artifact"], MODEL_DIR / "crop_recommendation.joblib", compress=3)
     joblib.dump(climate["artifact"], MODEL_DIR / "climate_risk.joblib", compress=3)
 
     results = {
+        **previous_results,
+        "experiment": {
+            "version": EXPERIMENT_VERSION,
+            "random_seed": RANDOM_SEED,
+            "scikit_learn_version": sklearn.__version__,
+            "prediction_target": "weather_stress_proxy",
+            "not_evaluated": [
+                "historical agricultural impact prediction",
+                "future agricultural risk forecasting",
+            ],
+            "label_caveat": (
+                "Proxy labels are deterministic functions of the same weather features. "
+                "Classifier scores measure reproduction of that proxy rule, not crop "
+                "damage prediction or independent forecast skill."
+            ),
+            "leakage_controls": [
+                "All model fitting and calibration use training partitions only.",
+                "Temporal test period is the latest 20% of dates.",
+                "Five-day temporal embargo prevents overlapping feature windows at the split.",
+                "Location holdout groups all observations from a site into one partition.",
+            ],
+            "model_configurations": {
+                "logistic_regression": {
+                    "class_weight": "balanced",
+                    "max_iter": 2000,
+                    "standard_scaler": "training-fold-only pipeline",
+                },
+                "decision_tree": {
+                    "class_weight": "balanced",
+                    "random_state": RANDOM_SEED,
+                },
+                "random_forest": {
+                    "n_estimators": 300,
+                    "class_weight": "balanced_subsample",
+                    "random_state": RANDOM_SEED,
+                },
+                "gradient_boosting": {"random_state": RANDOM_SEED},
+                "calibration": {
+                    "methods": ["sigmoid", "isotonic"],
+                    "folds": 3,
+                    "grouping": "location; training partition only",
+                },
+            },
+        },
         "sources": {
-            "crop": {
+            **previous_results.get("sources", {}),
+            **({
+                "crop": {
                 "citation": CROP_DATASET_CITATION,
                 "download_url": CROP_DATASET_URL,
                 "license": "CC BY 4.0",
-            },
+                }
+            } if crop is not None else {}),
             "climate": {
                 "citation": NASA_POWER_CITATION,
                 "api": NASA_POWER_ENDPOINT,
@@ -463,21 +677,22 @@ def main():
                 ),
             },
         },
-        "crop_recommendation": {
-            "rows": crop["row_count"],
-            "classes": crop["class_count"],
-            "metrics": crop["metrics"],
-        },
+        **({
+            "crop_recommendation": {
+                "rows": crop["row_count"],
+                "classes": crop["class_count"],
+                "metrics": crop["metrics"],
+            }
+        } if crop is not None else {}),
         "climate_risk": {
             "rows": climate["row_count"],
             "proxy_class_counts": climate["class_counts"],
-            "held_out_locations": climate["held_out_locations"],
-            "metrics": climate["metrics"],
+            "evaluation": climate["evaluation"],
         },
     }
     RESULTS_PATH.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(results, indent=2))
-    print(f"\nSaved model artifacts to {MODEL_DIR}")
+    print(f"\nSaved climate model artifact to {MODEL_DIR / 'climate_risk.joblib'}")
     print(f"Saved evaluation metrics to {RESULTS_PATH}")
 
 
