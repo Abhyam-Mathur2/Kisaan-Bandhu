@@ -10,7 +10,7 @@ moonshotai/kimi-k2-instruct-0905
 canopylabs/orpheus-arabic-saudi
 groq/compound-mini
 whisper-large-v3
-llama-3.1-8b-instant
+openai/gpt-oss-20b
 openai/gpt-oss-safeguard-20b
 openai/gpt-oss-120b
 groq/compound

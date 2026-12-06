@@ -104,6 +104,20 @@ Use the provided PowerShell script to deploy:
 ```
 *(If you are on Linux/Mac, you can deploy them manually using `supabase functions deploy <name>`)*
 
+### Long-term chat memory (prototype; opt-in)
+
+Bandhu chat can persist conversation sessions and extract/retrieve farmer-specific memories through the Supabase `chat` Edge Function. Apply the memory migrations before enabling it:
+
+```powershell
+supabase db push
+supabase secrets set GROQ_API_KEY=your_groq_api_key SUPABASE_URL=https://your-project.supabase.co SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+supabase functions deploy chat
+```
+
+The seeded demo owner is `00000000-0000-4000-8000-000000000001`. Set `DEMO_MEMORY_FARMER_ID` as an Edge Function secret to that value only when shared demo memory is acceptable. The app currently uses mock login, so all users would share this one memory owner; leave it unset on public or production deployments until memory ownership is connected to authenticated farmer accounts. The memory migrations add database tables and functions, but do not enable memory by themselves.
+
+The local ElevenLabs voice-token flow remains on the FastAPI backend; these Supabase settings apply to chat memory and summaries only.
+
 ### 5. Run the Development Server
 ```bash
 npm run dev

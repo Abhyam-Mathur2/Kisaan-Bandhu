@@ -9,20 +9,45 @@ import {
   Loader2, 
   Volume2,
   Minimize2,
-  Maximize2
+  Maximize2,
+  Plus
 } from "lucide-react";
 import { cn } from "../utils/cn";
 import { edgePost, edgePostForm } from "../utils/api";
 import { fetchLiveAdvisoryContext } from "../data/advisoryContext";
 import { useUserCoordinates } from "../hooks/useUserCoordinates";
 
+const CHAT_SESSION_STORAGE_KEY = "bandhuConversationSessionId";
+const INITIAL_GREETING = "Namaste! I am Bandhu, your digital friend. How can I help you with your farm today?";
+
+function createInitialMessages() {
+  return [{ role: "assistant", content: INITIAL_GREETING }];
+}
+
+function readStoredSessionId() {
+  try {
+    return globalThis.sessionStorage?.getItem(CHAT_SESSION_STORAGE_KEY) || null;
+  } catch (error) {
+    console.warn("Could not read the chat session from browser storage.", error);
+    return null;
+  }
+}
+
+function storeSessionId(sessionId) {
+  try {
+    const storage = globalThis.sessionStorage;
+    if (!storage) return false;
+    storage.setItem(CHAT_SESSION_STORAGE_KEY, sessionId);
+    return true;
+  } catch (error) {
+    console.warn("Could not save the chat session to browser storage.", error);
+    return false;
+  }
+}
+
 export default function BandhuAssistant({ isOpen, onClose }) {
-  const [messages, setMessages] = useState([
-    { 
-      role: "assistant", 
-      content: "Namaste! I am Bandhu, your digital friend. How can I help you with your farm today?" 
-    }
-  ]);
+  const [messages, setMessages] = useState(createInitialMessages);
+  const [sessionId, setSessionId] = useState(readStoredSessionId);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -33,6 +58,7 @@ export default function BandhuAssistant({ isOpen, onClose }) {
   const scrollRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
+  const conversationEpochRef = useRef(0);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -44,6 +70,7 @@ export default function BandhuAssistant({ isOpen, onClose }) {
     const messageText = text || input;
     if (!messageText.trim()) return;
 
+    const requestEpoch = conversationEpochRef.current;
     const userMessage = { role: "user", content: messageText };
     setMessages(prev => [...prev, userMessage]);
     setInput("");
@@ -51,37 +78,90 @@ export default function BandhuAssistant({ isOpen, onClose }) {
     setContextError(null);
 
     try {
+      const activeSessionId = sessionId || globalThis.crypto?.randomUUID?.();
+      if (activeSessionId && !sessionId) {
+        setSessionId(activeSessionId);
+        if (!storeSessionId(activeSessionId)) {
+          setContextError("This chat session may not be restored after you refresh.");
+        }
+      }
+
       let context;
       try {
         context = await fetchLiveAdvisoryContext(coordinates);
       } catch (error) {
-        setContextError(`Live farm context is unavailable: ${error.message}`);
+        if (requestEpoch === conversationEpochRef.current) {
+          setContextError(`Live farm context is unavailable: ${error.message}`);
+        }
       }
+
+      if (requestEpoch !== conversationEpochRef.current) return;
 
       const data = await edgePost("chat", {
         messages: [...messages, userMessage].map(m => ({ role: m.role, content: m.content })),
+        ...(activeSessionId ? { session_id: activeSessionId } : {}),
         context,
       });
+
+      if (requestEpoch !== conversationEpochRef.current) return;
 
       if (!data?.response || typeof data.response !== "string") {
         throw new Error("Bandhu returned an empty response.");
       }
 
+      if (typeof data.session_id === "string") {
+        setSessionId(data.session_id);
+        if (!storeSessionId(data.session_id)) {
+          setContextError("This chat session may not be restored after you refresh.");
+        }
+      }
       setMessages(prev => [...prev, { role: "assistant", content: data.response }]);
     } catch (error) {
       console.error("Chat Error:", error);
-      setMessages(prev => [{
-        role: "assistant",
-        content: error?.message || "I apologize, but I'm having trouble connecting. Please try again in a moment."
-      }, ...prev]);
+      if (requestEpoch === conversationEpochRef.current) {
+        setMessages(prev => [{
+          role: "assistant",
+          content: error?.message || "I apologize, but I'm having trouble connecting. Please try again in a moment."
+        }, ...prev]);
+      }
     } finally {
-      setIsLoading(false);
+      if (requestEpoch === conversationEpochRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
+  const handleNewChat = () => {
+    const nextSessionId = globalThis.crypto?.randomUUID?.();
+    if (!nextSessionId) {
+      setContextError("Unable to start a new chat in this browser.");
+      return;
+    }
+
+    const sessionStored = storeSessionId(nextSessionId);
+    conversationEpochRef.current += 1;
+    if (mediaRecorderRef.current?.state === "recording") {
+      mediaRecorderRef.current.stop();
+    }
+    setSessionId(nextSessionId);
+    setMessages(createInitialMessages());
+    setInput("");
+    setIsLoading(false);
+    setIsRecording(false);
+    setIsMinimized(false);
+    setContextError(sessionStored
+      ? null
+      : "New chat started, but it may not be restored after you refresh.");
+  };
+
   const startRecording = async () => {
+    const recordingEpoch = conversationEpochRef.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (recordingEpoch !== conversationEpochRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       const mediaRecorder = new MediaRecorder(stream);
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
@@ -92,7 +172,7 @@ export default function BandhuAssistant({ isOpen, onClose }) {
 
       mediaRecorder.onstop = async () => {
         const audioBlob = new Blob(audioChunksRef.current, { type: "audio/wav" });
-        await handleVoiceUpload(audioBlob);
+        await handleVoiceUpload(audioBlob, recordingEpoch);
         stream.getTracks().forEach(track => track.stop());
       };
 
@@ -111,20 +191,25 @@ export default function BandhuAssistant({ isOpen, onClose }) {
     }
   };
 
-  const handleVoiceUpload = async (blob) => {
+  const handleVoiceUpload = async (blob, recordingEpoch) => {
+    if (recordingEpoch !== conversationEpochRef.current) return;
+
     setIsLoading(true);
     const formData = new FormData();
     formData.append("file", blob, "recording.wav");
 
     try {
       const data = await edgePostForm("voice-to-text", formData);
+      if (recordingEpoch !== conversationEpochRef.current) return;
       if (data.text) {
-        handleSendMessage(data.text);
+        await handleSendMessage(data.text);
       }
     } catch (error) {
       console.error("Voice Processing Error:", error);
     } finally {
-      setIsLoading(false);
+      if (recordingEpoch === conversationEpochRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -152,6 +237,15 @@ export default function BandhuAssistant({ isOpen, onClose }) {
           </div>
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handleNewChat}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-amber-400 text-emerald-950 hover:bg-amber-300 transition-colors text-xs font-semibold whitespace-nowrap"
+            aria-label="Start a new chat"
+          >
+            <Plus size={15} />
+            New Chat
+          </button>
           <button 
             onClick={() => setIsMinimized(!isMinimized)}
             className="p-2 hover:bg-white/10 rounded-xl transition-colors"
