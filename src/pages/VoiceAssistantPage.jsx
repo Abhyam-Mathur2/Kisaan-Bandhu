@@ -12,16 +12,35 @@ import {
 } from "lucide-react";
 import { cn } from "../utils/cn";
 import { Link } from "react-router-dom";
-import { edgeGet } from "../utils/api";
+import { backendGet } from "../utils/api";
 import { fetchLiveAdvisoryContext } from "../data/advisoryContext";
 import { useUserCoordinates } from "../hooks/useUserCoordinates";
+import { useLanguage } from "../context/LanguageContext";
 
 const AGENT_ID = import.meta.env.VITE_ELEVENLABS_AGENT_ID;
+const VOICE_LANGUAGES = [
+  { code: "en", name: "English", label: "English" },
+  { code: "hi", name: "Hindi", label: "Hindi (हिन्दी)" },
+  { code: "bn", name: "Bengali", label: "Bengali (বাংলা)" },
+  { code: "gu", name: "Gujarati", label: "Gujarati (ગુજરાતી)" },
+  { code: "kn", name: "Kannada", label: "Kannada (ಕನ್ನಡ)" },
+  { code: "ml", name: "Malayalam", label: "Malayalam (മലയാളം)" },
+  { code: "mr", name: "Marathi", label: "Marathi (मराठी)" },
+  { code: "or", name: "Odia", label: "Odia (ଓଡ଼ିଆ)" },
+  { code: "pa", name: "Punjabi", label: "Punjabi (ਪੰਜਾਬੀ)" },
+  { code: "ta", name: "Tamil", label: "Tamil (தமிழ்)" },
+  { code: "te", name: "Telugu", label: "Telugu (తెలుగు)" },
+  { code: "ur", name: "Urdu", label: "Urdu (اردو)" },
+];
 
 // Inner component – must live inside <ConversationProvider>
 function BandhuVoiceUI() {
   const [errorMsg, setErrorMsg] = useState(null);
   const [isConnecting, setIsConnecting] = useState(false);
+  const { language: appLanguage, t } = useLanguage();
+  const [voiceLanguage, setVoiceLanguage] = useState(() =>
+    VOICE_LANGUAGES.some(({ code }) => code === appLanguage) ? appLanguage : "en"
+  );
   const coordinates = useUserCoordinates();
   const { lat, lon } = coordinates;
 
@@ -59,21 +78,21 @@ function BandhuVoiceUI() {
       permissionStream.getTracks().forEach((track) => track.stop());
 
       const farmContext = await fetchLiveAdvisoryContext({ lat, lon });
-      const { token } = await edgeGet("voice-token");
+      const { token } = await backendGet("/voice/token");
       if (!token) {
         throw new Error("ElevenLabs did not return a signed conversation token.");
       }
 
+      const selectedLanguage = VOICE_LANGUAGES.find(({ code }) => code === voiceLanguage)
+        || VOICE_LANGUAGES[0];
       await conversation.startSession({
         conversationToken: token,
         connectionType: "webrtc",
-        dynamicVariables: { farm_context: farmContext },
+        dynamicVariables: {
+          farm_context: `${farmContext}\n\nThe farmer selected ${selectedLanguage.name} (${selectedLanguage.label}) for this conversation. Respond naturally in ${selectedLanguage.name}, using its usual writing system. Keep using that language unless the farmer asks to switch.`,
+        },
         overrides: {
-          agent: {
-            prompt: {
-              prompt: `You are Bandhu, an agricultural voice assistant. Use current verified farm data below when answering weather, crop, and climate questions. Be concise, explain uncertainty, and never claim the data is a guaranteed prediction.\n\n${farmContext}`,
-            },
-          },
+          agent: { language: selectedLanguage.code },
         },
       });
     } catch (error) {
@@ -81,7 +100,7 @@ function BandhuVoiceUI() {
       setErrorMsg(error?.message || "Could not start Bandhu. Check location and service configuration.");
       setIsConnecting(false);
     }
-  }, [conversation, lat, lon]);
+  }, [conversation, lat, lon, voiceLanguage]);
 
   const stopConversation = useCallback(() => {
     conversation.endSession();
@@ -96,10 +115,10 @@ function BandhuVoiceUI() {
         <div>
           <h2 className="text-2xl font-black text-slate-800 flex items-center gap-2">
             <Bot className="text-amber-500" size={28} />
-            Bandhu Voice Facilitator
+            {t("voiceAssistant", "Voice Assistant")}
           </h2>
           <p className="text-slate-500 text-sm font-medium mt-1">
-            Real-time Hindi voice assistance for all your farming needs.
+            Real-time multilingual voice assistance for your farming needs.
           </p>
         </div>
         <Link
@@ -222,6 +241,22 @@ function BandhuVoiceUI() {
 
           {/* Controls */}
           <div className="p-8 bg-white border-t border-emerald-50 flex flex-col items-center gap-4">
+            <label className="flex flex-col items-center gap-2 text-xs font-bold text-slate-600">
+              <span>Conversation language</span>
+              <select
+                value={voiceLanguage}
+                onChange={(event) => setVoiceLanguage(event.target.value)}
+                disabled={isConnecting || isActive}
+                className="rounded-xl border border-emerald-200 bg-white px-4 py-2 text-sm text-emerald-900 outline-none focus:ring-2 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {VOICE_LANGUAGES.map(({ code, label }) => (
+                  <option key={code} value={code}>{label}</option>
+                ))}
+              </select>
+              <span className="font-medium text-slate-400">
+                Choose before starting; the language stays fixed during a call.
+              </span>
+            </label>
             {!isActive ? (
               <button
                 onClick={startConversation}
@@ -257,7 +292,7 @@ function BandhuVoiceUI() {
               </div>
               <div className="flex items-center gap-2">
                 <div className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                Hindi Supported
+                Multiple Languages
               </div>
               <div className="flex items-center gap-2">
                 <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
@@ -277,7 +312,7 @@ function BandhuVoiceUI() {
               <h4 className="font-black text-slate-800 text-sm uppercase">Language Info</h4>
             </div>
             <p className="text-xs font-bold text-amber-900 leading-relaxed">
-              Bandhu understands Hindi and English perfectly. Speak naturally like talking to a friend.
+              Choose a language enabled for your ElevenLabs agent before starting. Bandhu will respond in that language.
             </p>
           </div>
 

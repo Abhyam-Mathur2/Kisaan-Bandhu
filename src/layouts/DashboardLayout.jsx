@@ -53,7 +53,7 @@ export function DashboardLayout() {
   const sidebarItems = useMemo(
     () => [
       { icon: LayoutDashboard, label: t("dashboardTitle", "Dashboard"), path: "/dashboard" },
-      { icon: Mic, label: "Voice Assistant", path: "/dashboard/voice" },
+      { icon: Mic, label: t("voiceAssistant", "Voice Assistant"), path: "/dashboard/voice" },
       { icon: Sprout, label: t("cropRecommendation", "Crop Recommendation"), path: "/dashboard/crop" },
       { icon: Bug, label: t("diseaseDetection", "Disease Detection"), path: "/dashboard/disease" },
       { icon: CloudRain, label: t("climateRisk", "Climate Risk"), path: "/dashboard/climate" },
@@ -107,7 +107,7 @@ export function DashboardLayout() {
         <div className="mt-auto pt-6 border-t border-white/10">
           <button onClick={handleLogout} className="flex items-center gap-3 px-4 py-3 w-full rounded-xl text-xs font-bold text-red-400 hover:bg-red-500/10 transition-all">
             <LogOut size={18} />
-            Logout
+            {t("logout", "Logout")}
           </button>
         </div>
       </aside>
@@ -121,6 +121,9 @@ export function DashboardLayout() {
           <h1 className="text-lg font-black text-slate-800 uppercase tracking-tight">
             {sidebarItems.find(item => item.path === location.pathname)?.label || "Dashboard"}
           </h1>
+          <span className="hidden rounded-full bg-amber-100 px-3 py-1 text-[10px] font-black uppercase tracking-wide text-amber-800 sm:inline-flex">
+            Dehradun reports · dated sources
+          </span>
 
           <div className="flex items-center gap-4">
             <LanguageToggle compact />
@@ -182,8 +185,8 @@ export function DashboardLayout() {
             <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-4">Quick Insights</h4>
             <div className="space-y-3">
               {[
-                { label: "Current conditions", value: alertWeather?.description || (alertsError ? "Unavailable" : "Loading live weather"), color: "text-emerald-600" },
-                { label: "Weather alerts", value: alertsLoading ? "Loading" : `${alerts.length} active`, color: "text-amber-600" },
+                { label: "Latest IMD report", value: alertWeather?.description || (alertsError ? "Unavailable" : "Loading report"), color: "text-emerald-600" },
+                { label: "Weather alerts", value: alertsLoading ? "Loading" : `${alerts.length} listed`, color: "text-amber-600" },
                 { label: "Farm location", value: alertLocation || (alertsError ? "Location unavailable" : "Locating"), color: "text-slate-600" }
               ].map((stat) => (
                 <div key={stat.label} className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl border border-slate-100/50">

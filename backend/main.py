@@ -8,12 +8,13 @@ import asyncio
 import httpx
 import json
 import pickle
-import hashlib
 import logging
+import sqlite3
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from dotenv import load_dotenv
-from typing import List, Optional
+from typing import AsyncGenerator, List, Optional
 from uuid import UUID
 from groq import Groq, AsyncGroq
 import io
@@ -26,14 +27,24 @@ from schemas import (
     ChatRequest, ChatMessage, CropRecommendationRequest, ClimateRiskRequest
 )
 from climate_reliability import assess_reliability
+import local_weather_store
 
-# Load environment variables
-load_dotenv("../.env")
+# Load environment variables from the repository root, independent of the working directory.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    local_weather_store.initialize_local_weather_store()
+    await asyncio.to_thread(load_pretrained_disease_model)
+    yield
+
 
 app = FastAPI(
     title="Kisaan Bandhu AI API",
     description="Climate Intelligence System for Resilient Agriculture",
-    version="1.1.0"
+    version="1.1.0",
+    lifespan=lifespan,
 )
 
 # Enable CORS for frontend connectivity
@@ -51,11 +62,15 @@ SUPABASE_KEY = os.getenv("SUPABASE_ANON_KEY")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
-ELEVENLABS_AGENT_ID = os.getenv("ELEVENLABS_AGENT_ID")
+ELEVENLABS_AGENT_ID = os.getenv("ELEVENLABS_AGENT_ID") or os.getenv("VITE_ELEVENLABS_AGENT_ID")
 BHASHINI_API_KEY = os.getenv("BHASHINI_API_KEY")
 BHASHINI_USER_ID = os.getenv("BHASHINI_USER_ID")
 
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+supabase: Optional[Client] = (
+    create_client(SUPABASE_URL, SUPABASE_KEY)
+    if SUPABASE_URL and SUPABASE_KEY
+    else None
+)
 supabase_admin: Optional[Client] = (
     create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
     if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
@@ -175,32 +190,25 @@ def require_persistence():
     return supabase_admin
 
 
+def require_supabase_client():
+    if supabase is None:
+        raise HTTPException(status_code=503, detail="Supabase storage is not configured.")
+    return supabase
+
+
 def require_groq():
     if not GROQ_API_KEY:
         raise HTTPException(status_code=503, detail="Groq agronomic reasoning is not configured.")
 
 
-def persist_high_risk_weather_alert(supabase_client, location, risk_score, drivers, now, description):
-    event_key = hashlib.sha256(
-        f"{location.casefold()}|{now.strftime('%Y%m%d%H')}".encode("utf-8")
-    ).hexdigest()
-    try:
-        supabase_client.table("weather_alerts").upsert(
-            {
-                "location_name": location,
-                "alert_type": "High weather stress",
-                "description": description,
-                "severity": "high",
-                "starts_at": now.isoformat(),
-                "risk_score": round(risk_score, 2),
-                "feature_drivers": drivers,
-                "event_key": event_key,
-            },
-            on_conflict="event_key",
-        ).execute()
-    except PostgrestAPIError as exc:
-        logger.exception("Could not save a high-risk weather alert")
-        raise HTTPException(status_code=503, detail="High-risk weather alert could not be saved to Supabase.") from exc
+def persistence_error_detail(exc, feature, table):
+    if exc.code == "42501":
+        return (
+            f"{feature} could not be saved because the backend Supabase credentials "
+            "lack write access. Set SUPABASE_SERVICE_ROLE_KEY to this project's "
+            "service_role key and restart the backend."
+        )
+    return f"{feature} could not be saved to Supabase. Verify the {table} table and its schema."
 
 
 @app.post("/crop-recommendation")
@@ -315,7 +323,11 @@ async def recommend_crops(request: CropRecommendationRequest):
             for item in recommendations
         ]).execute()
     except PostgrestAPIError as exc:
-        raise HTTPException(status_code=503, detail="Crop recommendations could not be saved to Supabase.") from exc
+        logger.exception("Could not save crop recommendations to Supabase")
+        raise HTTPException(
+            status_code=503,
+            detail=persistence_error_detail(exc, "Crop recommendations", "crop_recommendations"),
+        ) from exc
 
     return {
         "location": request.location,
@@ -332,7 +344,6 @@ async def recommend_crops(request: CropRecommendationRequest):
 async def predict_climate_risk(request: ClimateRiskRequest):
     if not request.location.strip():
         raise HTTPException(status_code=422, detail="A live farm location is required.")
-    supabase_client = require_persistence()
     bundle = load_model_bundle("climate")
     feature_names = bundle.get("feature_names")
     if feature_names != CLIMATE_FEATURE_NAMES:
@@ -414,19 +425,19 @@ async def predict_climate_risk(request: ClimateRiskRequest):
         "mitigation_advice": mitigation_advice,
         "created_at": now.isoformat(),
     }
-    if risk_tier == "high" and not reliability["insufficient_data"]:
-        persist_high_risk_weather_alert(
-            supabase_client,
-            request.location,
-            risk_score,
-            drivers,
-            now,
-            mitigation_advice,
-        )
     try:
-        supabase_client.table("climate_risk_assessments").insert(assessment).execute()
-    except PostgrestAPIError as exc:
-        raise HTTPException(status_code=503, detail="Climate prediction could not be saved to Supabase.") from exc
+        local_weather_store.save_climate_assessment(
+            assessment,
+            create_alert=(
+                risk_tier == "high" and not reliability["insufficient_data"]
+            ),
+        )
+    except (OSError, sqlite3.Error) as exc:
+        logger.exception("Could not save climate risk assessment locally")
+        raise HTTPException(
+            status_code=503,
+            detail="Climate prediction could not be saved to local storage.",
+        ) from exc
 
     return {
         "location": request.location,
@@ -525,12 +536,24 @@ async def get_voice_token():
     Mints a signed ElevenLabs conversation token for secure WebRTC sessions.
     Called by the frontend to avoid exposing the API key in client-side code.
     """
-    if not ELEVENLABS_API_KEY:
-        raise HTTPException(status_code=500, detail="ElevenLabs API key not configured.")
+    missing_settings = [
+        setting
+        for setting, value in (
+            ("ELEVENLABS_API_KEY", ELEVENLABS_API_KEY),
+            ("ELEVENLABS_AGENT_ID or VITE_ELEVENLABS_AGENT_ID", ELEVENLABS_AGENT_ID),
+        )
+        if not value
+    ]
+    if missing_settings:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Missing backend environment variable(s): {', '.join(missing_settings)}.",
+        )
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
-                f"https://api.elevenlabs.io/v1/convai/conversation/token?agent_id={ELEVENLABS_AGENT_ID}",
+                "https://api.elevenlabs.io/v1/convai/conversation/token",
+                params={"agent_id": ELEVENLABS_AGENT_ID},
                 headers={"xi-api-key": ELEVENLABS_API_KEY},
                 timeout=10.0,
             )
@@ -599,12 +622,13 @@ except ImportError:
     HAS_TORCH = False
 
 # Load disease knowledge base
-with open("disease_knowledge.json", "r", encoding="utf-8") as f:
+BACKEND_DIR = Path(__file__).resolve().parent
+with (BACKEND_DIR / "disease_knowledge.json").open("r", encoding="utf-8") as f:
     DISEASE_KNOWLEDGE = json.load(f)
 
 # Load class indices if they exist
 try:
-    with open("class_indices.json", "r") as f:
+    with (BACKEND_DIR / "class_indices.json").open("r", encoding="utf-8") as f:
         CLASS_INDICES = json.load(f)
 except FileNotFoundError:
     CLASS_INDICES = {
@@ -615,6 +639,35 @@ except FileNotFoundError:
         "4": "Tomato Yellow Leaf Curl Virus",
         "5": "Healthy"
     }
+
+PRETRAINED_DISEASE_MODEL_ID = "neghani/plantvillage-resnet18"
+PRETRAINED_DISEASE_MODEL_REVISION = "e5c713fe76c83137b315696ba4659e3fc6078385"
+pretrained_disease_model = None
+pretrained_image_processor = None
+pretrained_disease_model_load_attempted = False
+
+DISEASE_KNOWLEDGE_ALIASES = {
+    "Apple___Apple_scab": "Apple Scab Leaf",
+    "Apple___Cedar_apple_rust": "Apple rust leaf",
+    "Apple___healthy": "Apple leaf",
+    "Corn_(maize)___Cercospora_leaf_spot Gray_leaf_spot": "Corn Gray leaf spot",
+    "Corn_(maize)___Common_rust_": "Corn rust leaf",
+    "Corn_(maize)___Northern_Leaf_Blight": "Corn leaf blight",
+    "Grape___Black_rot": "grape leaf black rot",
+    "Grape___healthy": "grape leaf",
+    "Peach___healthy": "Peach leaf",
+    "Pepper,_bell___Bacterial_spot": "Bell_pepper leaf spot",
+    "Pepper,_bell___healthy": "Bell_pepper leaf",
+    "Potato___Early_blight": "Potato leaf early blight",
+    "Potato___Late_blight": "Potato leaf late blight",
+    "Squash___Powdery_mildew": "Squash Powdery mildew leaf",
+    "Tomato___Bacterial_spot": "Tomato leaf bacterial spot",
+    "Tomato___Early_blight": "Tomato Early blight leaf",
+    "Tomato___Late_blight": "Tomato leaf late blight",
+    "Tomato___Leaf_Mold": "Tomato mold leaf",
+    "Tomato___Tomato_Yellow_Leaf_Curl_Virus": "Tomato leaf yellow virus",
+    "Tomato___healthy": "Tomato leaf",
+}
 
 # Global variables for model
 model = None
@@ -636,9 +689,11 @@ if HAS_TORCH:
             nn.Linear(512, num_classes)
         )
         
-        if os.path.exists("plant_disease_model.pth"):
-            model.load_state_dict(torch.load("plant_disease_model.pth", map_location=device))
-            print("Successfully loaded PyTorch plant disease model.")
+        model_path = BACKEND_DIR / "plant_disease_model.pth"
+        if not model_path.is_file():
+            raise FileNotFoundError(f"Disease model artifact is missing: {model_path}")
+        model.load_state_dict(torch.load(model_path, map_location=device))
+        logger.info("Successfully loaded PyTorch plant disease model.")
         
         model.to(device)
         model.eval()
@@ -649,142 +704,206 @@ if HAS_TORCH:
             transforms.ToTensor(),
             transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
         ])
-    except Exception as e:
-        print(f"Error loading PyTorch model: {e}")
+    except Exception:
+        logger.exception("Could not load the PyTorch plant disease model")
+        model = None
+        preprocess = None
+
+def load_pretrained_disease_model():
+    global pretrained_disease_model
+    global pretrained_image_processor
+    global pretrained_disease_model_load_attempted
+
+    if pretrained_disease_model_load_attempted:
+        return
+    pretrained_disease_model_load_attempted = True
+
+    if not HAS_TORCH:
+        logger.warning("PyTorch is unavailable; the pretrained disease model cannot be loaded.")
+        return
+
+    try:
+        from transformers import AutoImageProcessor, AutoModelForImageClassification
+
+        processor = AutoImageProcessor.from_pretrained(
+            PRETRAINED_DISEASE_MODEL_ID,
+            revision=PRETRAINED_DISEASE_MODEL_REVISION,
+            use_fast=False,
+            trust_remote_code=False,
+        )
+        candidate_model = AutoModelForImageClassification.from_pretrained(
+            PRETRAINED_DISEASE_MODEL_ID,
+            revision=PRETRAINED_DISEASE_MODEL_REVISION,
+            use_safetensors=True,
+            trust_remote_code=False,
+        )
+        candidate_model.to(device)
+        candidate_model.eval()
+
+        pretrained_image_processor = processor
+        pretrained_disease_model = candidate_model
+        logger.info(
+            "Loaded pretrained disease model %s at revision %s",
+            PRETRAINED_DISEASE_MODEL_ID,
+            PRETRAINED_DISEASE_MODEL_REVISION,
+        )
+    except Exception:
+        logger.exception(
+            "Could not load the pretrained disease model; using the bundled model as fallback"
+        )
+
+
+def format_disease_name(label: str) -> str:
+    if "___" not in label:
+        return label
+    crop, disease = label.split("___", 1)
+    crop = crop.replace("_", " ").replace(",", "").strip()
+    disease = disease.replace("_", " ").strip()
+    return f"{crop} - {disease}"
+
+
+def get_disease_knowledge(label: str):
+    knowledge_key = DISEASE_KNOWLEDGE_ALIASES.get(label, label)
+    return DISEASE_KNOWLEDGE.get(knowledge_key, {})
+
 
 async def run_inference(image_bytes: bytes):
     """
-    Preprocesses the image and runs inference using the trained PyTorch model.
-    Falls back to a mock inference if no model is loaded.
+    Prefer the pinned pretrained classifier and fall back to the bundled model.
     """
-    if not HAS_TORCH or model is None or preprocess is None:
-        # Mock inference for demonstration
-        import random
-        disease_names = list(CLASS_INDICES.values())
-        predicted_class = random.choice(disease_names)
-        confidence = round(random.uniform(0.85, 0.98), 2)
-        return predicted_class, confidence
-
     try:
-        # Preprocessing
         img = Image.open(io.BytesIO(image_bytes)).convert('RGB')
+
+        load_pretrained_disease_model()
+        if pretrained_disease_model is not None and pretrained_image_processor is not None:
+            try:
+                model_inputs = pretrained_image_processor(images=img, return_tensors="pt")
+                model_inputs = {
+                    name: tensor.to(device)
+                    for name, tensor in model_inputs.items()
+                }
+                with torch.inference_mode():
+                    logits = pretrained_disease_model(**model_inputs).logits[0]
+                probabilities = torch.nn.functional.softmax(logits, dim=0)
+                confidence, top_idx = torch.max(probabilities, 0)
+                label_map = pretrained_disease_model.config.id2label
+                predicted_class = label_map.get(
+                    int(top_idx.item()),
+                    label_map.get(str(top_idx.item()), "Unknown"),
+                )
+                if predicted_class != "Unknown":
+                    return predicted_class, float(confidence.item()), "pretrained_model"
+                raise ValueError("The pretrained model returned an unknown class label.")
+            except Exception:
+                logger.exception("Pretrained disease inference failed; trying the bundled model")
+
+        if not HAS_TORCH or model is None or preprocess is None:
+            raise HTTPException(
+                status_code=503,
+                detail="No plant disease model is available. Check the backend model installation and logs.",
+            )
+
         input_tensor = preprocess(img)
         input_batch = input_tensor.unsqueeze(0).to(device)
-
-        # Prediction
-        with torch.no_grad():
+        with torch.inference_mode():
             output = model(input_batch)
-        
         probabilities = torch.nn.functional.softmax(output[0], dim=0)
         confidence, top_idx = torch.max(probabilities, 0)
-        
         predicted_class = CLASS_INDICES.get(str(top_idx.item()), "Unknown")
-        
-        return predicted_class, float(confidence.item())
-    except Exception as e:
-        print(f"Inference error: {e}")
-        return "Unknown", 0.0
-
-import base64
-
-async def groq_fallback(disease_name: str):
-    """
-    Uses Groq Llama 3.3 Versatile to generate details about the disease as a fallback, 
-    since Groq Vision models were decommissioned.
-    """
-    try:
-        prompt = f"""
-        Provide information about the plant disease '{disease_name}'. 
-        Provide the response in EXACTLY this JSON format:
-        {{
-            "disease": "{disease_name}",
-            "disease_hindi": "Disease name in Hindi",
-            "confidence": 0.85,
-            "symptoms": "Detailed symptoms of this disease",
-            "prevention": "How to prevent this disease",
-            "recommendation": "What the farmer should do now"
-        }}
-        If '{disease_name}' is healthy or unknown, adapt the response accordingly. Keep it simple and farmer-friendly.
-        """
-
-        response = await groq_client.chat.completions.create(
-            messages=[
-                {
-                    "role": "user",
-                    "content": prompt,
-                }
-            ],
-            model="llama-3.3-70b-versatile",
-            response_format={"type": "json_object"},
-        )
-        
-        return json.loads(response.choices[0].message.content)
-    except Exception as e:
-        print(f"Groq Fallback Error: {e}")
-        return None
+        return predicted_class, float(confidence.item()), "local_model_fallback"
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Plant disease inference failed")
+        raise HTTPException(status_code=500, detail="Plant disease inference failed.") from exc
 
 # --- NEW FEATURE SECTIONS ---
 
 @app.post("/disease-detection/analyze")
 async def detect_disease(image: UploadFile = File(...)):
     """
-    Endpoint to receive a plant leaf image and return a detailed diagnosis.
-    Tries local PyTorch model first, falls back to Groq Vision if confidence is low.
+    Analyze a supported plant image with the installed local classifier.
     """
     try:
-        image_bytes = await image.read()
-        
-        # 1. Try Local PyTorch Model
-        disease_name, confidence = await run_inference(image_bytes)
-        
-        # 2. Check if local model is confident enough (> 50%)
-        # If model is not loaded (model is None), it returns mock with random confidence
-        if model is not None and confidence > 0.50:
-            knowledge = DISEASE_KNOWLEDGE.get(disease_name, {
-                "disease_hindi": "अज्ञात रोग",
-                "symptoms": "Unable to determine symptoms for this class.",
-                "prevention": "Maintain general plant health and sanitation.",
-                "recommendation": "Consult a local agricultural expert for verification."
-            })
+        image_bytes = await image.read(5 * 1024 * 1024 + 1)
+        if len(image_bytes) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Image size exceeds the 5MB limit.")
+        if not image_bytes:
+            raise HTTPException(status_code=400, detail="The uploaded image is empty.")
 
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as uploaded_image:
+                if uploaded_image.format not in {"JPEG", "PNG", "WEBP"}:
+                    raise HTTPException(
+                        status_code=415,
+                        detail="Unsupported image type. Upload a JPG, PNG, or WebP image.",
+                    )
+                if uploaded_image.width * uploaded_image.height > 20_000_000:
+                    raise HTTPException(status_code=413, detail="Image dimensions exceed the supported limit.")
+                uploaded_image.verify()
+        except HTTPException:
+            raise
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise HTTPException(status_code=400, detail="The uploaded file is not a valid supported image.") from exc
+
+        disease_name, confidence, model_source = await run_inference(image_bytes)
+        display_name = format_disease_name(disease_name)
+        if confidence < 0.50:
+            candidate_knowledge = get_disease_knowledge(disease_name)
+            candidate_symptoms = candidate_knowledge.get("symptoms")
             return {
-                "disease": disease_name,
-                "disease_hindi": knowledge["disease_hindi"],
+                "disease": "Unable to identify reliably",
+                "disease_hindi": "विश्वसनीय पहचान नहीं हो सकी",
+                "candidate_disease": display_name,
                 "confidence": confidence,
-                "symptoms": knowledge["symptoms"],
-                "prevention": knowledge["prevention"],
-                "recommendation": knowledge["recommendation"],
-                "source": "local_model",
-                "status": "success"
+                "symptoms": (
+                    f"Possible signs of {display_name}: {candidate_symptoms} "
+                    "This is not a confirmed diagnosis."
+                    if candidate_symptoms
+                    else "The top model match is not confident enough to describe as a diagnosis."
+                ),
+                "prevention": candidate_knowledge.get(
+                    "prevention",
+                    "Use a clear, well-lit close-up of the affected leaf, with little background.",
+                ),
+                "recommendation": (
+                    "This is only a possible match. Retake the photo or ask a local agricultural "
+                    "expert to confirm the disease before choosing a treatment."
+                ),
+                "source": model_source,
+                "status": "uncertain",
             }
-        
-        # 3. Fallback to Groq Text if local model fails or lacks confidence
-        print(f"Local model confidence {confidence} too low or model missing. Falling back to Groq Text...")
-        groq_result = await groq_fallback(disease_name)
-        
-        if groq_result:
-            groq_result["source"] = "groq_text_fallback"
-            groq_result["status"] = "success"
-            return groq_result
 
-        # 4. Final Fallback (Mock or Error)
+        knowledge = get_disease_knowledge(disease_name)
         return {
-            "disease": disease_name,
-            "disease_hindi": "अज्ञात",
+            "disease": display_name,
+            "disease_hindi": knowledge.get("disease_hindi", display_name),
             "confidence": confidence,
-            "symptoms": "Could not verify diagnosis with AI cloud.",
-            "prevention": "N/A",
-            "recommendation": "Try taking a clearer photo.",
-            "source": "local_mock",
-            "status": "partial_success"
+            "symptoms": knowledge.get(
+                "symptoms",
+                "A matching reference description is not available for this model class.",
+            ),
+            "prevention": knowledge.get(
+                "prevention",
+                "Keep the crop monitored and avoid spreading plant material between plants.",
+            ),
+            "recommendation": knowledge.get(
+                "recommendation",
+                "Confirm the result with a local agricultural expert before treatment.",
+            ),
+            "source": model_source,
+            "status": "success",
         }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Plant disease analysis request failed")
+        raise HTTPException(status_code=500, detail="Plant disease analysis failed.") from exc
 
 @app.get("/finance/schemes")
 async def get_schemes(state: Optional[str] = None):
-    query = supabase.table("finance_schemes").select("*")
+    supabase_client = require_supabase_client()
+    query = supabase_client.table("finance_schemes").select("*")
     if state:
         query = query.eq("state", state)
     res = query.execute()
@@ -792,21 +911,26 @@ async def get_schemes(state: Optional[str] = None):
 
 @app.get("/weather/alerts/{location}")
 async def get_weather_alerts(location: str):
-    res = supabase.table("weather_alerts").select("*").eq("location_name", location).execute()
-    return res.data
+    try:
+        return local_weather_store.get_location_alerts(location)
+    except (OSError, sqlite3.Error) as exc:
+        logger.exception("Could not load local weather alerts")
+        raise HTTPException(status_code=503, detail="Weather alerts are unavailable from local storage.") from exc
 
 # --- EXISTING ROUTES (KEEP FOR COMPATIBILITY) ---
 
 @app.get("/profile/{user_id}", response_model=Profile)
 async def get_profile(user_id: UUID):
-    res = supabase.table("profiles").select("*").eq("id", str(user_id)).execute()
+    supabase_client = require_supabase_client()
+    res = supabase_client.table("profiles").select("*").eq("id", str(user_id)).execute()
     if not res.data:
         raise HTTPException(status_code=404, detail="Profile not found")
     return res.data[0]
 
 @app.get("/fields/{user_id}", response_model=List[Field])
 async def get_user_fields(user_id: UUID):
-    res = supabase.table("fields").select("*").eq("user_id", str(user_id)).execute()
+    supabase_client = require_supabase_client()
+    res = supabase_client.table("fields").select("*").eq("user_id", str(user_id)).execute()
     return res.data
 
 if __name__ == "__main__":

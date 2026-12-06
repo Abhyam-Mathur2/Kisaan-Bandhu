@@ -11,6 +11,7 @@ import { ClimatePage } from "./pages/ClimatePage";
 import { WeatherPage } from "./pages/WeatherPage";
 import { AlertsPage } from "./pages/AlertsPage";
 import { FinancePage } from "./pages/FinancePage";
+import { MarketPage } from "./pages/MarketPage";
 import DiseasePage from "./pages/DiseasePage";
 import { AnimatePresence } from "framer-motion";
 import { LanguageProvider } from "./context/LanguageContext";
@@ -51,7 +52,7 @@ function App() {
               <Route path="weather" element={<WeatherPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="finance" element={<FinancePage />} />
-              <Route path="market" element={<DashboardPage />} />
+              <Route path="market" element={<MarketPage />} />
               <Route path="settings" element={<DashboardPage />} />
             </Route>
 
