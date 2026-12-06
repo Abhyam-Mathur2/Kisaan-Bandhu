@@ -13,6 +13,6 @@ openai/gpt-oss-120b
 meta-llama/llama-prompt-guard-2-22m
 whisper-large-v3
 qwen/qwen3-32b
-llama-3.1-8b-instant
+openai/gpt-oss-20b
 allam-2-7b
 canopylabs/orpheus-v1-english

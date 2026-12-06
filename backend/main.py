@@ -463,7 +463,7 @@ async def predict_climate_risk(request: ClimateRiskRequest):
     }
 
 # Constants for AI
-GROQ_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+GROQ_MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-20b"]
 BANDHU_SYSTEM_PROMPT = """
 You are 'Bandhu', a calm, composed, and highly knowledgeable agricultural assistant. 
 Your goal is to help Indian farmers with resilient farming practices, weather insights, crop recommendations, and government schemes.

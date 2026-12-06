@@ -173,6 +173,13 @@ export function DashboardLayout() {
                   <Mic size={16} />
                   VOICE ASSISTANT
                 </button>
+                <button
+                  onClick={() => setIsBandhuOpen(true)}
+                  className="w-full mt-3 py-3 bg-emerald-100 hover:bg-emerald-50 text-emerald-950 rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/20"
+                >
+                  <MessageSquare size={16} />
+                  CHAT WITH BANDHU
+                </button>
              </div>
           </div>
         </div>
