@@ -24,11 +24,30 @@ function createInitialMessages() {
   return [{ role: "assistant", content: INITIAL_GREETING }];
 }
 
+function readStoredSessionId() {
+  try {
+    return globalThis.sessionStorage?.getItem(CHAT_SESSION_STORAGE_KEY) || null;
+  } catch (error) {
+    console.warn("Could not read the chat session from browser storage.", error);
+    return null;
+  }
+}
+
+function storeSessionId(sessionId) {
+  try {
+    const storage = globalThis.sessionStorage;
+    if (!storage) return false;
+    storage.setItem(CHAT_SESSION_STORAGE_KEY, sessionId);
+    return true;
+  } catch (error) {
+    console.warn("Could not save the chat session to browser storage.", error);
+    return false;
+  }
+}
+
 export default function BandhuAssistant({ isOpen, onClose }) {
   const [messages, setMessages] = useState(createInitialMessages);
-  const [sessionId, setSessionId] = useState(
-    () => globalThis.sessionStorage?.getItem(CHAT_SESSION_STORAGE_KEY) || null
-  );
+  const [sessionId, setSessionId] = useState(readStoredSessionId);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -62,7 +81,9 @@ export default function BandhuAssistant({ isOpen, onClose }) {
       const activeSessionId = sessionId || globalThis.crypto?.randomUUID?.();
       if (activeSessionId && !sessionId) {
         setSessionId(activeSessionId);
-        globalThis.sessionStorage?.setItem(CHAT_SESSION_STORAGE_KEY, activeSessionId);
+        if (!storeSessionId(activeSessionId)) {
+          setContextError("This chat session may not be restored after you refresh.");
+        }
       }
 
       let context;
@@ -90,7 +111,9 @@ export default function BandhuAssistant({ isOpen, onClose }) {
 
       if (typeof data.session_id === "string") {
         setSessionId(data.session_id);
-        globalThis.sessionStorage?.setItem(CHAT_SESSION_STORAGE_KEY, data.session_id);
+        if (!storeSessionId(data.session_id)) {
+          setContextError("This chat session may not be restored after you refresh.");
+        }
       }
       setMessages(prev => [...prev, { role: "assistant", content: data.response }]);
     } catch (error) {
@@ -115,19 +138,7 @@ export default function BandhuAssistant({ isOpen, onClose }) {
       return;
     }
 
-    try {
-      const storage = globalThis.sessionStorage;
-      if (!storage) {
-        setContextError("Session storage is unavailable; unable to start a new chat.");
-        return;
-      }
-      storage.setItem(CHAT_SESSION_STORAGE_KEY, nextSessionId);
-    } catch (error) {
-      console.error("Could not save the new chat session.", error);
-      setContextError("Unable to save a new chat session.");
-      return;
-    }
-
+    const sessionStored = storeSessionId(nextSessionId);
     conversationEpochRef.current += 1;
     if (mediaRecorderRef.current?.state === "recording") {
       mediaRecorderRef.current.stop();
@@ -138,7 +149,9 @@ export default function BandhuAssistant({ isOpen, onClose }) {
     setIsLoading(false);
     setIsRecording(false);
     setIsMinimized(false);
-    setContextError(null);
+    setContextError(sessionStored
+      ? null
+      : "New chat started, but it may not be restored after you refresh.");
   };
 
   const startRecording = async () => {

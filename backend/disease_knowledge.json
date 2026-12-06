@@ -70,5 +70,11 @@
     "symptoms": "Small, water-soaked, greasy spots on leaves and fruit. Spots turn dark brown.",
     "prevention": "Use pathogen-free seeds and transplants. Avoid overhead irrigation.",
     "recommendation": "Apply copper-based bactericides early in the season."
+  },
+  "grape leaf black rot": {
+    "disease_hindi": "अंगूर का ब्लैक रॉट",
+    "symptoms": "Leaf lesions are roughly circular tan-to-brown spots, often with darker margins and tiny black fruiting bodies.",
+    "prevention": "Remove infected leaves and mummified fruit, improve airflow, and avoid prolonged leaf wetness.",
+    "recommendation": "Confirm the diagnosis with local horticulture guidance before choosing a treatment."
   }
 }

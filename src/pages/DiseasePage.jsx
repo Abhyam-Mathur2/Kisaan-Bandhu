@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { 
   Upload, 
   Camera, 
@@ -18,7 +18,10 @@ import { cn } from '../utils/cn';
 import { useLanguage } from '../context/LanguageContext';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
-import { edgePostForm } from '../utils/api';
+import { backendPostForm } from '../utils/api';
+
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const SUPPORTED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const DiseasePage = () => {
   const { t } = useLanguage();
@@ -29,18 +32,37 @@ const DiseasePage = () => {
   const [error, setError] = useState(null);
   const fileInputRef = useRef(null);
 
-  const handleImageSelect = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        setError("Image size too large (max 5MB)");
-        return;
-      }
-      setSelectedImage(file);
-      setPreviewUrl(URL.createObjectURL(file));
+  useEffect(() => {
+    if (!previewUrl) return undefined;
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
+  const selectImage = (file) => {
+    if (!file) return;
+    if (!SUPPORTED_IMAGE_TYPES.has(file.type)) {
+      setSelectedImage(null);
+      setPreviewUrl(null);
       setResult(null);
-      setError(null);
+      setError("Unsupported image type. Please choose a JPG, PNG, or WebP image.");
+      return;
     }
+    if (file.size > MAX_IMAGE_SIZE) {
+      setSelectedImage(null);
+      setPreviewUrl(null);
+      setResult(null);
+      setError("Image size too large (max 5MB).");
+      return;
+    }
+
+    setSelectedImage(file);
+    setPreviewUrl(URL.createObjectURL(file));
+    setResult(null);
+    setError(null);
+  };
+
+  const handleImageSelect = (e) => {
+    selectImage(e.target.files[0]);
+    e.target.value = '';
   };
 
   const handleAnalyze = async () => {
@@ -53,23 +75,12 @@ const DiseasePage = () => {
     formData.append('image', selectedImage);
 
     try {
-      const data = await edgePostForm('disease-detection', formData);
+      const data = await backendPostForm('/disease-detection/analyze', formData);
 
       setResult(data);
     } catch (err) {
       console.error(err);
-      setError("Failed to connect to AI server. Please ensure the backend is running.");
-      // Fallback for demo if backend is not reachable
-      /*
-      setResult({
-        disease: "Tomato Late Blight",
-        disease_hindi: "टमाटर पछेती झुलसा",
-        confidence: 0.92,
-        symptoms: "Large, dark brown, water-soaked patches on leaves and stems. Fruit develops firm, brown spots.",
-        prevention: "Avoid planting near potatoes. Choose resistant varieties.",
-        recommendation: "Apply fungicides immediately. Remove and destroy infected plants to prevent spread."
-      });
-      */
+      setError(err.message || "Disease analysis failed. Please try again.");
     } finally {
       setIsAnalyzing(false);
     }
@@ -90,7 +101,7 @@ const DiseasePage = () => {
           {t("diseaseDetection", "Disease Detection")}
         </h2>
         <p className="text-slate-500 text-sm font-medium">
-          Upload a clear photo of the infected plant leaf for instant AI-powered diagnosis.
+          Upload a clear leaf photo to screen for possible disease classes. Confirm uncertain results with a local agricultural expert.
         </p>
       </div>
 
@@ -104,6 +115,11 @@ const DiseasePage = () => {
                 !previewUrl ? "aspect-square flex flex-col items-center justify-center p-12" : "p-4"
               )}
               onClick={() => !previewUrl && fileInputRef.current.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (!previewUrl && !isAnalyzing) selectImage(e.dataTransfer.files[0]);
+              }}
             >
               {previewUrl ? (
                 <div className="relative rounded-2xl overflow-hidden shadow-2xl shadow-emerald-950/20">
@@ -114,6 +130,7 @@ const DiseasePage = () => {
                   />
                   <button 
                     onClick={(e) => { e.stopPropagation(); reset(); }}
+                    disabled={isAnalyzing}
                     className="absolute top-4 right-4 p-2 bg-black/50 hover:bg-black/70 text-white rounded-full backdrop-blur-md transition-all"
                   >
                     <X size={20} />
@@ -127,7 +144,7 @@ const DiseasePage = () => {
                   <h3 className="text-lg font-bold text-slate-800 mb-2">Take or Upload Photo</h3>
                   <p className="text-slate-500 text-xs text-center leading-relaxed">
                     Drag and drop your leaf image here or click to browse.<br/>
-                    <span className="font-bold text-emerald-600">Supports: JPG, PNG (Max 5MB)</span>
+                    <span className="font-bold text-emerald-600">Supports: JPG, PNG, WebP (Max 5MB)</span>
                   </p>
                 </>
               )}
@@ -135,7 +152,7 @@ const DiseasePage = () => {
                 type="file" 
                 ref={fileInputRef}
                 className="hidden" 
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 onChange={handleImageSelect}
               />
             </div>
@@ -235,18 +252,49 @@ const DiseasePage = () => {
                 className="space-y-6"
               >
                 {/* Result Header */}
-                <Card className="p-6 bg-gradient-to-br from-emerald-600 to-emerald-800 text-white border-none shadow-2xl shadow-emerald-950/20">
+                <Card className={cn(
+                  "p-6 text-white border-none shadow-2xl",
+                  result.status === "uncertain"
+                    ? "bg-gradient-to-br from-amber-600 to-amber-800 shadow-amber-950/20"
+                    : "bg-gradient-to-br from-emerald-600 to-emerald-800 shadow-emerald-950/20"
+                )}>
                   <div className="flex justify-between items-start mb-6">
                     <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-md">
-                      <CheckCircle2 size={24} />
+                      {result.status === "uncertain"
+                        ? <AlertCircle size={24} />
+                        : <CheckCircle2 size={24} />}
                     </div>
-                    <div className="px-3 py-1 bg-amber-400 text-emerald-950 text-[10px] font-black rounded-full uppercase tracking-widest">
-                      {Math.round(result.confidence * 100)}% Confidence
+                    <div className={cn(
+                      "px-3 py-1 text-[10px] font-black rounded-full uppercase tracking-widest",
+                      result.status === "uncertain"
+                        ? "bg-amber-200 text-amber-950"
+                        : "bg-amber-400 text-emerald-950"
+                    )}>
+                      {result.status === "uncertain"
+                        ? `Low model score · ${Math.round(result.confidence * 100)}%`
+                        : `${Math.round(result.confidence * 100)}% Model score`}
                     </div>
                   </div>
                   <div>
-                    <h3 className="text-3xl font-black mb-1">{result.disease}</h3>
-                    <p className="text-emerald-100 text-lg font-bold hindi-text">{result.disease_hindi}</p>
+                    {result.status === "uncertain" && (
+                      <p className="mb-1 text-xs font-black uppercase tracking-widest text-amber-100">
+                        Top model guess · not confirmed
+                      </p>
+                    )}
+                    <h3 className="text-3xl font-black mb-1">
+                      {result.status === "uncertain"
+                        ? result.candidate_disease || result.disease
+                        : result.disease}
+                    </h3>
+                    {result.status === "uncertain" ? (
+                      <p className="text-amber-100 text-sm font-bold">
+                        Low confidence. This is not a confirmed diagnosis.
+                      </p>
+                    ) : (
+                      <p className="text-emerald-100 text-lg font-bold hindi-text">
+                        {result.disease_hindi}
+                      </p>
+                    )}
                   </div>
                 </Card>
 

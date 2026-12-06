@@ -52,11 +52,11 @@ export function DashboardPage() {
             <h2 className="text-4xl md:text-5xl font-black mb-4 tracking-tight font-display">Hello Farmer John! 👋</h2>
             <p className="text-emerald-50/70 font-medium text-lg max-w-xl">
               {weather?.description
-                ? `Current weather: ${weather.description}.`
-                : weatherError || "Fetching live weather for your area."} {" "}
+                ? `IMD report: ${weather.description}.`
+                : weatherError || "Loading the IMD report."} {" "}
               {typeof weather?.humidity === "number"
                 ? `Humidity is ${weather.humidity}%.`
-                : "Humidity data will appear shortly."}
+                : "Humidity was not included in the report."}
             </p>
           </div>
           
@@ -101,16 +101,24 @@ export function DashboardPage() {
 
           <div className="flex items-center gap-6 bg-white/5 p-6 rounded-[2rem] backdrop-blur-md border border-white/10">
             <div className="flex flex-col items-center">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300/60 mb-1">Temp</span>
+            <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300/60 mb-1">
+              {weather?.cityForecast ? `Forecast max · ${weather.cityForecast.shortDate}` : `Max · ${weather?.reportDate || ""}`}
+            </span>
               <span className="text-3xl font-black">
-                {typeof weather?.temperature === "number" ? `${weather.temperature}°C` : "--"}
+            {typeof weather?.cityForecast?.maxTemperatureC === "number"
+              ? `${weather.cityForecast.maxTemperatureC}°C`
+              : typeof weather?.maxTemperatureC === "number" ? `${weather.maxTemperatureC}°C` : "--"}
               </span>
             </div>
             <div className="w-px h-12 bg-white/10" />
             <div className="flex flex-col items-center">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300/60 mb-1">Humidity</span>
+            <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300/60 mb-1">
+              {weather?.cityForecast ? `Forecast min · ${weather.cityForecast.shortDate}` : `Min · ${weather?.reportDate || ""}`}
+            </span>
               <span className="text-3xl font-black">
-                {typeof weather?.humidity === "number" ? `${weather.humidity}%` : "--"}
+            {typeof weather?.cityForecast?.minTemperatureC === "number"
+              ? `${weather.cityForecast.minTemperatureC}°C`
+              : typeof weather?.minTemperatureC === "number" ? `${weather.minTemperatureC}°C` : "--"}
               </span>
             </div>
             <div className="w-px h-12 bg-white/10" />
@@ -204,11 +212,11 @@ export function DashboardPage() {
             <div className="relative z-10">
               <div className="flex items-center gap-3 text-amber-700 mb-4">
                 <Lightbulb size={24} className="group-hover:rotate-12 transition-transform" />
-                <span className="font-black uppercase tracking-widest text-xs">Live Weather</span>
+                <span className="font-black uppercase tracking-widest text-xs">Dehradun IMD Report</span>
               </div>
               <p className="text-amber-900/80 font-medium leading-relaxed italic">
                 {weather
-                  ? `${weather.description}. Temperature ${weather.temperature}°C, humidity ${weather.humidity}%.`
+                  ? weather.description
                   : weatherError || "Live weather is unavailable. Allow location access and check the API configuration."}
               </p>
             </div>
@@ -217,11 +225,13 @@ export function DashboardPage() {
 
           <StatCard 
             icon={CloudRain} 
-            title="24h Rain Chance"
-            value={`${weather?.precipitationChance ?? 0}%`} 
-            trend={`${weather?.rainPrediction?.expectedRainMm24h ?? 0} mm`}
+            title="Rainfall · past 24h"
+            value={typeof weather?.rainPrediction?.expectedRainMm24h === "number"
+              ? `${weather.rainPrediction.expectedRainMm24h} mm`
+              : "--"}
+            trend="IMD · 6 Dec"
             color="bg-sky-100 text-sky-700"
-            data={(weather?.rainPrediction?.hourlyChances || []).map((x) => Math.max(5, x))}
+            data={[]}
           />
         </div>
       </div>

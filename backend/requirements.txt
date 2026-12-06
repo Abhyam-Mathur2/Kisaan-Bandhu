@@ -8,6 +8,8 @@ httpx
 groq
 torch
 torchvision
+transformers
+safetensors
 numpy
 pillow
 opencv-python

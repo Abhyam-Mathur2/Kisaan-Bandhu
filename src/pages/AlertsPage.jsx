@@ -1,23 +1,35 @@
 import { useOutletContext } from "react-router-dom";
-import { BellRing } from "lucide-react";
+import { BellRing, ExternalLink } from "lucide-react";
 import { Card } from "../components/Card";
+import { DEHRADUN_IMD_FORECAST } from "../data/dehradunReferenceData";
+import { useLanguage } from "../context/LanguageContext";
 
 export function AlertsPage() {
+  const { t } = useLanguage();
   const { alerts, alertsError, alertsLoading, alertLocation, climateRiskError } = useOutletContext();
 
   return (
     <div className="space-y-6 pb-10">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-black text-emerald-950">Alerts Center</h2>
+          <h2 className="text-2xl font-black text-emerald-950">{t("alerts", "Alerts")}</h2>
           <p className="text-sm text-emerald-900/70">
-            Live weather alerts{alertLocation ? ` for ${alertLocation}` : ""}, synced with Supabase.
+            Official weather alerts{alertLocation ? ` for ${alertLocation}` : ""}.
           </p>
         </div>
-        <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
-          Alerts {alerts.length}
+        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+          Alerts listed {alerts.length}
         </span>
       </header>
+
+      <Card className="border border-sky-200 bg-sky-50 p-4" hover={false}>
+        <p className="text-sm font-medium text-sky-900">
+          The IMD bulletin issued {DEHRADUN_IMD_FORECAST.issuedAt} does not list a Dehradun-specific warning. For {DEHRADUN_IMD_FORECAST.cityForecast.date}, the city forecast is {DEHRADUN_IMD_FORECAST.cityForecast.skyCondition.toLowerCase()}{" "}
+          <a className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:text-emerald-900" href={DEHRADUN_IMD_FORECAST.sourceUrl} target="_blank" rel="noreferrer">
+            View bulletin <ExternalLink size={12} />
+          </a>
+        </p>
+      </Card>
 
       {alertsError ? (
         <Card className="border border-red-100 bg-white p-5" hover={false}>
@@ -32,13 +44,13 @@ export function AlertsPage() {
 
       {alertsLoading ? (
         <Card className="border border-emerald-100 bg-white p-8 text-center" hover={false}>
-          <p className="text-sm font-semibold text-slate-500">Loading live alerts…</p>
+          <p className="text-sm font-semibold text-slate-500">Loading the district bulletin…</p>
         </Card>
       ) : null}
 
       {!alertsLoading && !alertsError && alerts.length === 0 ? (
         <Card className="border border-emerald-100 bg-white p-8 text-center" hover={false}>
-          <p className="text-sm font-semibold text-slate-500">No weather alerts for this location.</p>
+          <p className="text-sm font-semibold text-slate-500">No district-specific alerts are listed for this location in the referenced bulletin.</p>
         </Card>
       ) : null}
 

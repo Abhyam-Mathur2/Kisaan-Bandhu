@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 from fastapi import HTTPException
@@ -140,13 +140,11 @@ class ClimateEvaluationTests(unittest.TestCase):
 class ClimateApiCompatibilityTests(unittest.TestCase):
     def setUp(self):
         main.MODEL_CACHE.clear()
-        self.persistence = MagicMock()
 
     def predict(self, request):
         with (
-            patch.object(main, "require_persistence", return_value=self.persistence),
             patch.object(main, "load_model_bundle", return_value=climate_bundle()),
-            patch.object(main, "persist_high_risk_weather_alert"),
+            patch.object(main.local_weather_store, "save_climate_assessment"),
         ):
             return asyncio.run(main.predict_climate_risk(request))
 
@@ -170,8 +168,7 @@ class ClimateApiCompatibilityTests(unittest.TestCase):
             observed_at=datetime.now(timezone.utc).timestamp()
         )
         with (
-            patch.object(main, "require_persistence", return_value=self.persistence),
-            patch.object(main, "persist_high_risk_weather_alert"),
+            patch.object(main.local_weather_store, "save_climate_assessment"),
         ):
             response = asyncio.run(main.predict_climate_risk(request))
         self.assertTrue(response["model_version"].startswith("climate-proxy-evaluation-v2-"))
@@ -190,6 +187,23 @@ class ClimateApiCompatibilityTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as out_of_range:
             self.predict(climate_request(invalid))
         self.assertEqual(out_of_range.exception.status_code, 422)
+
+    def test_climate_prediction_does_not_require_supabase(self):
+        with (
+            patch.object(main, "supabase_admin", None),
+            patch.object(main, "load_model_bundle", return_value=climate_bundle()),
+            patch.object(main.local_weather_store, "save_climate_assessment") as save,
+        ):
+            response = asyncio.run(
+                main.predict_climate_risk(
+                    climate_request(
+                        observed_at=datetime.now(timezone.utc).timestamp()
+                    )
+                )
+            )
+
+        self.assertIn("risk_tier", response)
+        save.assert_called_once()
 
     def test_stale_weather_is_returned_with_insufficient_data_flag(self):
         timestamp = (datetime.now(timezone.utc) - timedelta(days=2)).timestamp()

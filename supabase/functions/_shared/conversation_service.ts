@@ -40,6 +40,11 @@ export async function prepareConversation({
   requestedSessionId,
   userMessage,
 }: PrepareConversationOptions): Promise<PreparedConversation> {
+  const safeUserMessage = sanitizeUserTurns([userMessage])[0];
+  if (!safeUserMessage) {
+    throw new Error("Cannot store an empty user message.");
+  }
+
   const supabase = createSupabaseClient({ farmerId, supabaseUrl, serviceRoleKey });
   const { data: farmer, error: farmerError } = await supabase
     .from("memory_farmers")
@@ -100,7 +105,7 @@ export async function prepareConversation({
     .insert({
       session_id: sessionId,
       role: "user",
-      content: userMessage.slice(0, 2000),
+      content: safeUserMessage.slice(0, 2000),
     });
   if (messageError) {
     throw new Error("Could not store the latest user message.");
@@ -143,13 +148,18 @@ export async function prepareConversation({
 export async function persistAssistantMessage(
   options: ConversationServiceOptions & { sessionId: string; content: string },
 ): Promise<void> {
+  const safeContent = sanitizeUserTurns([options.content])[0];
+  if (!safeContent) {
+    throw new Error("Cannot store an empty assistant response.");
+  }
+
   const supabase = createSupabaseClient(options);
   const { error } = await supabase
     .from("conversation_messages")
     .insert({
       session_id: options.sessionId,
       role: "assistant",
-      content: options.content.slice(0, 20000),
+      content: safeContent.slice(0, 20000),
     });
 
   if (error) {

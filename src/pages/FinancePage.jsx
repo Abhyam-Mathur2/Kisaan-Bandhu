@@ -1,12 +1,14 @@
 import { PiggyBank } from "lucide-react";
 import { Card } from "../components/Card";
 import { FINANCE_SCHEMES } from "../data/financeSchemes";
+import { useLanguage } from "../context/LanguageContext";
 
 export function FinancePage() {
+  const { t } = useLanguage();
   return (
     <div className="space-y-6 pb-10">
       <header>
-        <h2 className="text-2xl font-black text-emerald-950">Finance Schemes</h2>
+        <h2 className="text-2xl font-black text-emerald-950">{t("finance", "Finance")}</h2>
         <p className="text-sm text-emerald-900/70">Static scheme list bundled with app, always available offline.</p>
       </header>
 

@@ -99,6 +99,31 @@ export async function backendPost(path, body) {
   return res.json();
 }
 
+/** POST multipart/form-data to the FastAPI machine-learning service. */
+export async function backendPostForm(path, formData) {
+  const baseUrl = requireConfig(BACKEND_URL, "VITE_BACKEND_URL");
+  const res = await fetch(`${baseUrl.replace(/\/$/, "")}${path}`, {
+    method: "POST",
+    body: formData,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Backend ${res.status}: ${text}`);
+  }
+  return res.json();
+}
+
+/** GET JSON from the FastAPI machine-learning service. */
+export async function backendGet(path) {
+  const baseUrl = requireConfig(BACKEND_URL, "VITE_BACKEND_URL");
+  const res = await fetch(`${baseUrl.replace(/\/$/, "")}${path}`);
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Backend ${res.status}: ${text}`);
+  }
+  return res.json();
+}
+
 export function getSupabaseConfig() {
   const functionsUrl = requireConfig(API_BASE_URL, "VITE_API_BASE_URL");
   const supabaseUrl = functionsUrl.replace(/\/functions\/v1\/?$/, "");

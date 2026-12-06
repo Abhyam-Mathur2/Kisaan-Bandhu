@@ -4,12 +4,12 @@
 
 ## ✨ Key Features
 
-- 🎙️ **Bandhu Voice Facilitator**: Ultra-low latency voice conversational AI powered by **ElevenLabs WebRTC**, tuned for Hindi and regional dialects. Speaks naturally like a companion to guide farmers.
+- 🎙️ **Bandhu Voice Facilitator**: Ultra-low latency, multilingual voice conversational AI powered by **ElevenLabs WebRTC**, with a choice of English, Hindi, and major Indian languages.
 - 💬 **AI Smart Chat**: Context-aware agricultural assistant powered by **Groq (Llama 3)**, understanding both Hindi and English text/voice inputs via **Whisper**.
 - 🦠 **Crop Disease Detection**: Upload photos of infected leaves for instant AI analysis and actionable mitigation strategies.
-- ⛅ **Real-Time Weather Alerts**: Localized weather risk assessments to help farmers plan irrigation and harvests.
+- ⛅ **Dehradun Weather & Alerts**: Dated India Meteorological Department observations and district forecasts.
 - 💰 **Finance & Government Schemes**: Curated access to active agricultural schemes, subsidies, and financial support.
-- 📈 **Market Insights**: Access to current Mandi prices and localized market trends.
+- 📈 **Market Insights**: Dated reported mandi prices for Dehradun.
 
 ---
 
@@ -22,9 +22,9 @@
 - `@elevenlabs/react` (v1.0.0 WebRTC SDK)
 
 **Backend**
-- **FastAPI** serves trained crop-recommendation and climate-stress models.
-- **Supabase Edge Functions** handle chat, voice tokens, and location-filtered alerts.
-- **Supabase** persists crop recommendations, climate assessments, and high-risk alerts.
+- **FastAPI** exposes the crop-recommendation and climate-stress models for backend development.
+- **Supabase Edge Functions** handle chat and voice tokens.
+- **SQLite** stores backend climate assessments and weather alerts.
 
 **AI Integrations**
 - **ElevenLabs**: Conversational AI and voice synthesis.
@@ -69,7 +69,13 @@ ELEVENLABS_API_KEY=your_elevenlabs_api_key
 ELEVENLABS_AGENT_ID=your_elevenlabs_agent_id
 ```
 
-The Vite variables are public in the browser bundle. Keep the Supabase service-role, Groq, and ElevenLabs keys on the server only.
+The Vite variables are public in the browser bundle. Keep the Supabase service-role, Groq, and ElevenLabs keys on the server only. The Dehradun dashboard pages use dated source records rather than live weather, soil, market, or climate API calls. The 7 December 2026 snapshot includes the IMD city forecast for that date; the latest mandi prices available in the cited source were dated 5 December. Weather and alerts link to IMD reports; crop varieties link to ICAR; mandi prices link to the cited market report. District-wide soil NPK/pH values are not bundled because they vary by field; use a current Soil Health Card for field-specific fertilizer advice.
+
+For local development, the voice assistant requests its signed conversation token from the FastAPI backend at `/voice/token`. Keep `ELEVENLABS_API_KEY` and `ELEVENLABS_AGENT_ID` in the root `.env` as server-only variables; the local voice flow does not call the Supabase `voice-token` Edge Function.
+
+The page language picker offers English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu, and Urdu. Shared navigation, landing, sign-in/sign-up text, and dashboard page headings are localized; source reports and some detailed dashboard copy remain in their original language.
+
+The voice language selector sends the selected language to the ElevenLabs agent for each call. Enable the same additional languages in the agent's **Additional Languages** settings and configure suitable voices there; languages not enabled in the agent may not work. See the [ElevenLabs language setup guide](https://elevenlabs.io/docs/eleven-agents/customization/voice/customization/language).
 
 ### 3. Install and Run the FastAPI Backend
 ```powershell
@@ -85,7 +91,9 @@ The training command downloads the crop dataset and NASA POWER historical weathe
 
 The crop model uses Mali, S. (2024), [Crop Recommendation dataset (v2)](https://doi.org/10.6084/m9.figshare.26308696.v2), licensed CC BY 4.0. Climate weather observations come from [NASA POWER](https://power.larc.nasa.gov/docs/services/api/temporal/daily/), also CC BY 4.0. Climate training labels are an explicitly disclosed weather-stress proxy generated from temperature change, precipitation, humidity, and wind thresholds; they are **not observed crop-loss or field-impact labels**, so the climate score is not a validated estimate of crop damage.
 
-Apply `backend/database/features_v2.sql` in the Supabase SQL editor before using the persisted alerts and climate-risk history.
+Climate-risk assessments and high-risk weather alerts are stored locally in `backend/local_data/weather.db`. They do not require Supabase tables or service-role credentials.
+
+Disease detection prefers the Apache-2.0 [`neghani/plantvillage-resnet18`](https://huggingface.co/neghani/plantvillage-resnet18) classifier, pinned to a fixed model revision and downloaded to the local Hugging Face cache on first backend startup. Its 38 labels cover a fixed set of crops and diseases; it is not an exact diagnostic tool, and field-photo performance can be substantially lower than its PlantVillage test score. If the pretrained model cannot be downloaded or loaded, the bundled local classifier is used as a fallback.
 
 ### 4. Deploy Supabase Edge Functions
 Use the provided PowerShell script to deploy:
@@ -95,6 +103,20 @@ Use the provided PowerShell script to deploy:
 .\deploy-functions.ps1
 ```
 *(If you are on Linux/Mac, you can deploy them manually using `supabase functions deploy <name>`)*
+
+### Long-term chat memory (prototype; opt-in)
+
+Bandhu chat can persist conversation sessions and extract/retrieve farmer-specific memories through the Supabase `chat` Edge Function. Apply the memory migrations before enabling it:
+
+```powershell
+supabase db push
+supabase secrets set GROQ_API_KEY=your_groq_api_key SUPABASE_URL=https://your-project.supabase.co SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+supabase functions deploy chat
+```
+
+The seeded demo owner is `00000000-0000-4000-8000-000000000001`. Set `DEMO_MEMORY_FARMER_ID` as an Edge Function secret to that value only when shared demo memory is acceptable. The app currently uses mock login, so all users would share this one memory owner; leave it unset on public or production deployments until memory ownership is connected to authenticated farmer accounts. The memory migrations add database tables and functions, but do not enable memory by themselves.
+
+The local ElevenLabs voice-token flow remains on the FastAPI backend; these Supabase settings apply to chat memory and summaries only.
 
 ### 5. Run the Development Server
 ```bash

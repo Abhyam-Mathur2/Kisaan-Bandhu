@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { fetchWeather } from "../data/weatherService";
-import { fetchClimateRiskAssessment } from "../data/climateService";
 import { subscribeToLocationAlerts } from "../data/alertsService";
 
 export function useLocationAlerts(coordinates) {
@@ -11,7 +10,6 @@ export function useLocationAlerts(coordinates) {
   useEffect(() => {
     let active = true;
     let unsubscribe;
-    let riskErrorMessage = null;
 
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
       Promise.resolve().then(() => {
@@ -44,19 +42,6 @@ export function useLocationAlerts(coordinates) {
           error: null,
           riskError: null,
         });
-        Promise.resolve()
-          .then(() => fetchClimateRiskAssessment({ lat, lon }, weather))
-          .catch((riskError) => {
-            if (active) {
-              riskErrorMessage = `Live climate assessment failed: ${riskError.message}`;
-              setResult((current) => current?.requestKey === requestKey
-                ? {
-                    ...current,
-                    riskError: riskErrorMessage,
-                  }
-                : current);
-            }
-          });
         subscribeToLocationAlerts(
           weather.location,
           (items) => {
@@ -70,7 +55,7 @@ export function useLocationAlerts(coordinates) {
               weather,
               isLoading: false,
               error: null,
-              riskError: riskErrorMessage,
+              riskError: null,
             });
           },
           (subscriptionError) => {
@@ -83,8 +68,8 @@ export function useLocationAlerts(coordinates) {
               location: weather.location,
               weather,
               isLoading: false,
-              error: subscriptionError.message || "Unable to subscribe to live weather alerts.",
-              riskError: riskErrorMessage,
+              error: subscriptionError.message || "Unable to load weather advisories.",
+              riskError: null,
             });
           }
         )
@@ -103,8 +88,8 @@ export function useLocationAlerts(coordinates) {
                 location: weather.location,
                 weather,
                 isLoading: false,
-                error: subscriptionError.message || "Unable to subscribe to live weather alerts.",
-                riskError: riskErrorMessage,
+                error: subscriptionError.message || "Unable to load weather advisories.",
+                riskError: null,
               });
             }
           });
